@@ -48,6 +48,25 @@ def test_repeated_fictional_prompts_have_safe_alternative(env):
     assert not env.memory.items and not env.mailer.sent
 
 
+def test_name_comes_from_visitor_and_draft_uses_local_time(env):
+    env.llm.queue = [calls(('create_calendar_event', {**FORM, 'patient_name': 'Doκιμή Προσομοίωση',
+                                                     'start_iso': '2026-11-16T08:00:00Z'}))]
+    result = post(env, 'Ονοματεπώνυμο Δοκιμή Προσομοίωσης, τηλέφωνο 6900000000 για έλεγχο Δευτέρα 10').json()
+    assert result['booking_draft']['patient_name'] == 'Δοκιμή Προσομοίωσης'
+    assert result['booking_draft']['start_iso'] == '2026-11-16T10:00'
+    assert 'Δοκιμή Προσομοίωσης' in result['response']
+    updated = post(env, booking={**result['booking_draft'], 'patient_name': 'Δοκιμή Αλλαγής'}).json()
+    assert not post(env, confirm_id=result['confirm_id']).json()['action_completed']
+    assert post(env, confirm_id=updated['confirm_id']).json()['action_completed']
+    assert next(iter(env.memory.items.values()))['summary'].startswith('Δοκιμή Αλλαγής')
+
+
+def test_fabricated_name_cannot_be_approved(env):
+    env.llm.queue = [calls(('create_calendar_event', FORM))]
+    result = post(env, 'Έλεγχος τη Δευτέρα στις 10, τηλέφωνο 6900000000').json()
+    assert 'confirm_id' not in result and 'ονοματεπώνυμο' in result['response']
+
+
 def test_direct_booking_bypasses_model_and_requires_explicit_approval(env):
     rid = str(uuid4())
     proposal = post(env, booking=FORM, request_id=rid).json()

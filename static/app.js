@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 let busy = true;
 let failedRequest = null;
 let confirmId = null;
-let formProposal = false;
+let bookingDraft = null;
 
 function showDecision(id = null) {
   confirmId = id;
@@ -58,7 +58,7 @@ async function send(payload, display = true) {
     const data = await api('/chat', payload);
     append(data.response, data.action_completed === true ? 'bot completed' : 'bot',
       data.action_completed === true ? data.booking_code : '');
-    formProposal = Boolean(data.confirm_id && (payload.booking || formProposal));
+    bookingDraft = data.booking_draft || null;
     if (data.action_completed) $('bookingForm').reset();
     showDecision(data.confirm_id);
     failedRequest = null;
@@ -102,8 +102,11 @@ $('confirm').addEventListener('click', () => {
 });
 $('revise').addEventListener('click', () => {
   showDecision();
-  if (formProposal) {
-    formProposal = false;
+  if (bookingDraft) {
+    for (const key of ['patient_name', 'patient_phone', 'visit_type', 'start_iso']) {
+      $('bookingForm').elements.namedItem(key).value = bookingDraft[key];
+    }
+    bookingDraft = null;
     $('bookingDialog').showModal();
     return;
   }
@@ -118,7 +121,7 @@ $('reset').addEventListener('click', async () => {
     $('messages').replaceChildren();
     $('message').value = '';
     $('bookingForm').reset();
-    formProposal = false;
+    bookingDraft = null;
     showDecision();
     $('shortcuts').hidden = false;
     $('callback').checked = false;

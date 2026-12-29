@@ -58,6 +58,39 @@ def folded(text):
     return ''.join(c for c in unicodedata.normalize('NFD', text.lower()) if not unicodedata.combining(c))
 
 
+NAME_LETTERS = str.maketrans('abdehiklmnoprstuxyς', 'αβδεηικλμνοπρστυχυσ')
+
+
+def visitor_name(suggested, supplied):
+    """Only copy a name from the visitor's messages, never a model's spelling."""
+    # A model may mix Greek and Latin characters or drop a final sigma.
+    # These comparisons only locate a span. They never generate the saved name.
+    def key(word):
+        return folded(word).translate(NAME_LETTERS)
+
+    pattern = r"[^\W\d_]+(?:[-'’][^\W\d_]+)*"
+    wanted = [key(w) for w in re.findall(pattern, suggested)]
+    if wanted:
+        words = list(re.finditer(pattern, supplied))
+        matches = {}
+        for i in range(len(words) - len(wanted) + 1):
+            part = words[i:i + len(wanted)]
+            span = supplied[part[0].start():part[-1].end()]
+            if len(span) > 100 or any(not supplied[a.end():b.start()].isspace() for a, b in zip(part, part[1:])):
+                continue
+            actual = [key(w[0]) for w in part]
+            if actual == wanted:
+                matches[span] = 0
+            elif all(a == b or (len(b) >= 4 and a == b + 'σ') for a, b in zip(actual, wanted)):
+                matches[span] = 1
+        if matches:
+            best = min(matches.values())
+            choices = [s for s, rank in matches.items() if rank == best]
+            if len(choices) == 1 and len(choices[0].strip()) >= 2:
+                return ' '.join(choices[0].split())
+    raise BookingError('MISSING_NAME', 'Γράψτε ξανά το ονοματεπώνυμο όπως θέλετε να καταχωρηθεί ή χρησιμοποιήστε τη φόρμα κράτησης.')
+
+
 def safety_reply(text):
     text = folded(text)
     urgent = ('δεν μπορω να αναπνευσω', 'δυσκολια στην αναπνοη', 'πονο στο στηθος', 'πονος στο στηθος', 'σοβαρη αιμορραγια', 'κινδυνευει η ζωη')
@@ -102,6 +135,7 @@ class Assistant:
 Ωράριο {self.settings.open_time:%H:%M}–{self.settings.close_time:%H:%M}, ημέρες εβδομάδας {self.settings.work_days} (0=Δευτέρα). Διάρκεια {self.settings.appointment_minutes} λεπτά.
 Ρόλος: αποκλειστικά διοικητική εξυπηρέτηση. Δεν δίνεις διάγνωση, αγωγή ή θεραπευτικές οδηγίες. Σε πιθανό επείγον παραπέμπεις σε άμεση ιατρική βοήθεια/112/166.
 Για νέα κράτηση ζήτησε μαζί όσα λείπουν: ονοματεπώνυμο, τηλέφωνο, επιθυμητή ημέρα/ώρα, σύντομο τύπο επίσκεψης. Μη ζητάς αναλυτικό ιστορικό, ΑΜΚΑ ή εξετάσεις.
+Αντίγραψε το ονοματεπώνυμο ακριβώς όπως το έγραψε ο χρήστης, χωρίς αλλαγή γραμμάτων, κατάληξης ή μεταγραφή σε άλλο αλφάβητο.
 Οι ημερομηνίες χωρίς ζώνη ώρας αναφέρονται στη {self.settings.timezone}. Μη μαντεύεις ελλείποντα στοιχεία ή κωδικούς.
 Για διαθεσιμότητα καλείς check_availability με period morning (πριν τις 13:00), afternoon (από 13:00) ή all. Ποτέ μην αποκαλύπτεις άλλες κρατήσεις ή στοιχεία άλλων ασθενών.
 Για ανάκτηση/μεταφορά/ακύρωση/επιβεβαίωση ζήτησε τον πλήρη κωδικό έξι χαρακτήρων. Τηλέφωνο μόνο του δεν επιτρέπει πρόσβαση. Σε χαμένο κωδικό παραπέμπεις στη γραμματεία {self.settings.clinic_phone}.
@@ -136,13 +170,18 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
                         raise BookingError('SLOT_TAKEN', 'Η ώρα δεν είναι διαθέσιμη. Επιλέξτε άλλη ώρα.')
             label += f" · {start:%d/%m/%Y %H:%M}–{end:%H:%M}"
         return {'id': str(uuid4()), 'tool': name, 'args': args, 'operation': operation,
+                'local_time': start.strftime('%Y-%m-%dT%H:%M') if 'start_iso' in args else None,
                 'label': label, 'previous': current['start'] if 'booking_code' in args else None}
 
     @staticmethod
-    def preview_message(proposal):
+    def preview_response(proposal):
         extra = (' Ο κωδικός κράτησης θα εμφανιστεί μετά την καταχώριση.'
                  if proposal['tool'] == 'create_calendar_event' else '')
-        return proposal['label'] + '\nΕλέγξτε τα στοιχεία και πατήστε «Επιβεβαίωση».' + extra
+        response = {'response': proposal['label'] + '\nΕλέγξτε τα στοιχεία και πατήστε «Επιβεβαίωση».' + extra,
+                    'action_completed': False, 'confirm_id': proposal['id']}
+        if proposal['tool'] == 'create_calendar_event':
+            response['booking_draft'] = {**proposal['args'], 'start_iso': proposal['local_time']}
+        return response
 
     async def form_preview(self, session, booking, request_id):
         import asyncio
@@ -161,7 +200,7 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
         except Exception:
             return {'response': 'Δεν μπόρεσα να ελέγξω τη διαθεσιμότητα. Δοκιμάστε ξανά.', 'action_completed': False}
         session.proposal = proposal
-        return {'response': self.preview_message(proposal), 'confirm_id': proposal['id'], 'action_completed': False}
+        return self.preview_response(proposal)
 
     def _commit(self, proposal):
         name, args, op = proposal['tool'], proposal['args'], proposal['operation']
@@ -212,8 +251,7 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
         import asyncio
         if session.proposal and folded(text).strip(' .!') in {'ναι', 'ναι παρακαλω', 'επιβεβαιωση', 'επιβεβαιωνω', 'οκ', 'ok', 'yes'}:
             # A typed acknowledgement can restore the controls but never authorizes a write.
-            return {'response': self.preview_message(session.proposal), 'confirm_id': session.proposal['id'],
-                    'action_completed': False}
+            return self.preview_response(session.proposal)
         turn = [{'role': 'user', 'content': text}]
         context = [message for old_turn in session.turns[-self.settings.max_turns:] for message in old_turn]
         # Keep complete turns, including all tool results; never truncate half a tool exchange.
@@ -264,6 +302,8 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
                         if name in {'find_calendar_event', 'reschedule_calendar_event', 'cancel_calendar_event', 'confirm_calendar_event'}:
                             if not self.limiter.allow(identity, 'booking-code', 12, 600):
                                 raise BookingError('RATE_LIMIT', 'Πολλές προσπάθειες κωδικού. Δοκιμάστε αργότερα ή επικοινωνήστε με τη γραμματεία.')
+                        if name == 'create_calendar_event':
+                            args['patient_name'] = visitor_name(args['patient_name'], supplied_text)
                         operation = self.calendar.action_id(session.token, request_id, name, args)
                         if name == 'find_calendar_event':
                             result = await asyncio.to_thread(self.calendar.find, args['booking_code'])
@@ -280,10 +320,11 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
                             first_retained = session.total_turns - len(session.turns)
                             offset = max(0, session.callback_boundary - first_retained)
                             recent = [m for old in session.turns[offset:] for m in old] + turn
-                            supplied = ''.join(m.get('content', '') for m in recent if m.get('role') == 'user')
+                            supplied = ' '.join(m.get('content', '') for m in recent if m.get('role') == 'user')
                             digits = ''.join(c for c in supplied if c.isdigit())
                             if phone[-10:] not in digits:
                                 raise BookingError('CONTACT_NOT_SUPPLIED', 'Παρακαλώ δώστε το τηλέφωνό σας.')
+                            args['patient_name'] = visitor_name(args['patient_name'], supplied)
                             if not session.pending or (session.name, session.phone) != (args['patient_name'], phone):
                                 session.generation += 1
                                 session.abandoned_notified = False
@@ -307,12 +348,12 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
                             turn.append({'role': 'tool', 'tool_call_id': skipped['id'], 'content': '{"skipped":true}'})
                         break
                 if session.proposal:
-                    final = self.preview_message(session.proposal)
+                    final = self.preview_response(session.proposal)['response']
                     break
                 if uncertain:
                     final = 'Δεν ήταν δυνατός ο έλεγχος. Δοκιμάστε ξανά ή επικοινωνήστε με τη γραμματεία.'
                     break
-                if not result.get('ok') and result.get('code') in {'MISSING_CODE', 'MISSING_PHONE', 'NOT_FOUND', 'CANCELLED', 'RATE_LIMIT', 'CLOSED_DAY', 'OUT_OF_HOURS', 'PAST_OR_TOO_SOON', 'SLOT_TAKEN', 'TOO_FAR', 'INVALID_PHONE'}:
+                if not result.get('ok') and result.get('code') in {'MISSING_CODE', 'MISSING_PHONE', 'MISSING_NAME', 'NOT_FOUND', 'CANCELLED', 'RATE_LIMIT', 'CLOSED_DAY', 'OUT_OF_HOURS', 'PAST_OR_TOO_SOON', 'SLOT_TAKEN', 'TOO_FAR', 'INVALID_PHONE'}:
                     final = result['message']
                     break
         except Exception:
@@ -325,7 +366,6 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
         session.turns.append(turn)
         session.total_turns += 1
         session.turns[:] = session.turns[-self.settings.max_turns:]
-        response = {'response': final, 'action_completed': False}
         if session.proposal:
-            response['confirm_id'] = session.proposal['id']
-        return response
+            return self.preview_response(session.proposal)
+        return {'response': final, 'action_completed': False}
