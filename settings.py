@@ -25,7 +25,8 @@ def clock(value: str) -> time:
 class Settings:
     clinic_id: str = 'offvoice-test'
     clinic_name: str = 'Δοκιμαστικό Ιατρείο'
-    doctor_name: str = 'Γιατρέ'
+    doctor_name: str = ''
+    doctor_specialty: str = ''
     clinic_phone: str = ''
     timezone: str = 'Europe/Athens'
     calendar_id: str = ''
@@ -67,6 +68,11 @@ class Settings:
     @property
     def tz(self):
         return ZoneInfo(self.timezone)
+
+    @property
+    def clinic_label(self):
+        return ' · '.join(dict.fromkeys(s for s in (
+            self.clinic_name, self.doctor_name, self.doctor_specialty) if s))
 
     def validate(self):
         if self.open_time >= self.close_time:
@@ -132,8 +138,10 @@ class Settings:
                 pass  # validate() reports a configuration error without logging credentials
         return cls(
             clinic_id=os.getenv('CLINIC_ID', 'offvoice-testarea' if service.lower() == 'offvoicetestarea' else 'offvoice'),
-            clinic_name=os.getenv('CLINIC_NAME', 'Δοκιμαστικό Ιατρείο'),
-            doctor_name=os.getenv('DOCTOR_NAME', 'Γιατρέ'), clinic_phone=os.getenv('CLINIC_PHONE', ''),
+            clinic_name=os.getenv('CLINIC_NAME', '').strip() or 'Δοκιμαστικό Ιατρείο',
+            doctor_name=os.getenv('DOCTOR_NAME', '').strip(),
+            doctor_specialty=os.getenv('DOCTOR_SPECIALTY', '').strip(),
+            clinic_phone=os.getenv('CLINIC_PHONE', '').strip(),
             timezone=os.getenv('CLINIC_TIMEZONE', 'Europe/Athens'), calendar_id=os.getenv('CALENDAR_ID', ''),
             google_credentials_json=credentials,
             groq_key=os.getenv('GROQ_API_KEY', ''), model=os.getenv('GROQ_MODEL', 'qwen/qwen3.8-27b'),

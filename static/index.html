@@ -25,10 +25,25 @@
       <button type="button" data-intent="Θα ήθελα να μεταφέρω το ραντεβού μου.">Μεταφορά</button>
       <button type="button" data-intent="Θα ήθελα να ακυρώσω ένα ραντεβού.">Ακύρωση</button>
     </div>
-    <div id="decision" hidden>
+    <div id="decision" tabindex="-1" role="group" aria-label="Έλεγχος στοιχείων ραντεβού" hidden>
       <button id="confirm" type="button">Επιβεβαίωση</button>
       <button id="revise" type="button">Διόρθωση στοιχείων</button>
     </div>
+    <button id="openBooking" type="button" aria-haspopup="dialog" disabled>Κράτηση με φόρμα</button>
+    <dialog id="bookingDialog" aria-labelledby="bookingTitle">
+      <form id="bookingForm" autocomplete="off">
+        <h2 id="bookingTitle">Νέο ραντεβού</h2>
+        <p id="bookingHint"></p>
+        <label>Ονοματεπώνυμο<input name="patient_name" required minlength="2" maxlength="100"></label>
+        <label>Τηλέφωνο<input type="tel" name="patient_phone" required minlength="8" maxlength="25"></label>
+        <label>Τύπος επίσκεψης<input name="visit_type" placeholder="π.χ. Επανέλεγχος" required minlength="2" maxlength="100"></label>
+        <label>Ημερομηνία και ώρα ιατρείου<input type="datetime-local" name="start_iso" required></label>
+        <small id="zone"></small>
+        <p>Θα ελέγξουμε την ώρα. Η κράτηση ολοκληρώνεται μόνο μετά την επιβεβαίωσή σας.</p>
+        <div><button type="button" id="closeBooking">Πίσω</button>
+        <button type="submit" id="previewBooking">Έλεγχος ώρας</button></div>
+      </form>
+    </dialog>
     <div class="callback"><label><input id="callback" type="checkbox" disabled> Επιθυμώ επανάκληση από τη γραμματεία αν αφήσω το αίτημα ημιτελές.</label><small id="callbackInfo"></small></div>
     <p id="status" role="status"></p>
     <button id="retry" type="button" hidden>Επανάληψη του ίδιου αιτήματος</button>

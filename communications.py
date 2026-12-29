@@ -1,10 +1,14 @@
 """Provider adapters. No message bodies, phone numbers or names are logged."""
-from datetime import datetime
+from datetime import datetime, timezone
 from html import escape
 import hashlib
 import base64
 import json
+import logging
+import os
 import re
+import time
+from uuid import UUID
 from zoneinfo import ZoneInfo
 import httpx
 
@@ -154,6 +158,53 @@ class Mailer:
         if response.status_code >= 400:
             raise DeliveryFailed(f'Email provider status {response.status_code}')
         return response.json().get('id', '')
+
+    def check_delivery(self):
+        """One opt-in Render test, without public routes, calendar writes or patient data."""
+        until = os.getenv('EMAIL_TEST_UNTIL', '')
+        if not until or self.settings.demo or os.getenv('RENDER_SERVICE_TYPE') != 'web':
+            return
+        try:
+            expires = datetime.fromisoformat(until)
+            remaining = (expires - datetime.now(timezone.utc)).total_seconds()
+        except (ValueError, TypeError):
+            return
+        if not 0 < remaining <= 1800:
+            return
+        log = logging.getLogger('uvicorn.error')
+        # A restart during the brief test window must reuse exactly the same request.
+        key = hashlib.sha256(f'{self.settings.clinic_id}|{until}'.encode()).hexdigest()
+        try:
+            message_id = self.send('OffVoice AI · Δοκιμή email',
+                '<h2>Δοκιμή ειδοποιήσεων OffVoice AI</h2><p>Αυτό είναι ένα δοκιμαστικό email. '
+                'Δεν δημιουργήθηκε ραντεβού και δεν χρειάζεται καμία ενέργεια.</p>', 'mail-check-' + key)
+        except DeliveryFailed as exc:
+            status = re.fullmatch(r'Email provider status (\d{3})', str(exc))
+            log.warning('offvoice_mail_check rejected %s', status[1] if status else 'configuration')
+            return
+        except Exception:
+            log.warning('offvoice_mail_check unknown')
+            return
+        if not message_id:
+            log.warning('offvoice_mail_check unknown')
+            return
+        log.info('offvoice_mail_check accepted')
+        try:
+            # Sending-only keys may not have permission to read status.
+            with httpx.Client(timeout=5, transport=self.transport) as client:
+                for delay in (4, 10, 20):
+                    time.sleep(delay)
+                    result = client.get(f'https://api.resend.com/emails/{UUID(message_id)}',
+                        headers={'Authorization': f'Bearer {self.settings.resend_key}'})
+                    if not result.is_success:
+                        break
+                    state = result.json().get('last_event')
+                    if state in ('delivered', 'bounced', 'failed', 'suppressed', 'opened', 'clicked', 'complained'):
+                        log.info('offvoice_mail_check %s', state)
+                        return
+        except Exception:
+            pass
+        log.info('offvoice_mail_check status_unavailable')
 
     def appointment(self, calendar, event, payload):
         snapshot = load_notification_snapshot(event, payload)

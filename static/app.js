@@ -3,16 +3,26 @@ const $ = id => document.getElementById(id);
 let busy = true;
 let failedRequest = null;
 let confirmId = null;
+let formProposal = false;
 
 function showDecision(id = null) {
   confirmId = id;
   $('decision').hidden = !id;
+  $('openBooking').hidden = Boolean(id);
+  $('messages').scrollTop = $('messages').scrollHeight;
 }
 
-function append(text, role) {
+function append(text, role, code = '') {
   const node = document.createElement('div');
   node.className = `message ${role}`;
   node.textContent = text;
+  if (/^[A-Z0-9]{6}$/.test(code) && text.endsWith('Κωδικός: ' + code + '.')) {
+    node.textContent = text.slice(0, -(code.length + 1));
+    const strong = document.createElement('strong');
+    strong.className = 'booking-code';
+    strong.textContent = code;
+    node.appendChild(strong);
+  }
   $('messages').appendChild(node);
   $('messages').scrollTop = $('messages').scrollHeight;
 }
@@ -31,6 +41,7 @@ function setBusy(value) {
   busy = value;
   $('send').disabled = $('reset').disabled = $('callback').disabled = value;
   $('message').disabled = value;
+  $('openBooking').disabled = value;
   $('confirm').disabled = $('revise').disabled = value;
   $('shortcuts').querySelectorAll('button').forEach(button => button.disabled = value);
 }
@@ -45,7 +56,10 @@ async function send(payload, display = true) {
   $('status').textContent = 'Το αίτημά σας επεξεργάζεται…';
   try {
     const data = await api('/chat', payload);
-    append(data.response, data.action_completed === true ? 'bot completed' : 'bot');
+    append(data.response, data.action_completed === true ? 'bot completed' : 'bot',
+      data.action_completed === true ? data.booking_code : '');
+    formProposal = Boolean(data.confirm_id && (payload.booking || formProposal));
+    if (data.action_completed) $('bookingForm').reset();
     showDecision(data.confirm_id);
     failedRequest = null;
     $('status').textContent = '';
@@ -55,7 +69,8 @@ async function send(payload, display = true) {
     $('retry').hidden = false;
   } finally {
     setBusy(false);
-    $('message').focus();
+    if (confirmId) $('decision').focus();
+    else $('message').focus();
   }
 }
 
@@ -67,6 +82,16 @@ $('chatForm').addEventListener('submit', event => {
   send({message, request_id: crypto.randomUUID(), callback_allowed: $('callback').checked});
 });
 $('retry').addEventListener('click', () => failedRequest && send(failedRequest, false));
+$('openBooking').addEventListener('click', () => $('bookingDialog').showModal());
+$('closeBooking').addEventListener('click', () => $('bookingDialog').close());
+$('bookingForm').addEventListener('submit', event => {
+  event.preventDefault();
+  if (busy) return;
+  const booking = Object.fromEntries(new FormData(event.currentTarget));
+  $('bookingDialog').close();
+  send({message: 'Έλεγχος νέου ραντεβού', booking, request_id: crypto.randomUUID(),
+    callback_allowed: $('callback').checked});
+});
 $('shortcuts').addEventListener('click', event => {
   const message = event.target.dataset.intent;
   if (message) send({message, request_id: crypto.randomUUID(), callback_allowed: $('callback').checked});
@@ -77,6 +102,11 @@ $('confirm').addEventListener('click', () => {
 });
 $('revise').addEventListener('click', () => {
   showDecision();
+  if (formProposal) {
+    formProposal = false;
+    $('bookingDialog').showModal();
+    return;
+  }
   append('Γράψτε τι θέλετε να αλλάξετε. Δεν έγινε καταχώριση.', 'bot');
   $('message').focus();
 });
@@ -86,6 +116,9 @@ $('reset').addEventListener('click', async () => {
   try {
     await api('/reset', {});
     $('messages').replaceChildren();
+    $('message').value = '';
+    $('bookingForm').reset();
+    formProposal = false;
     showDecision();
     $('shortcuts').hidden = false;
     $('callback').checked = false;
@@ -112,7 +145,9 @@ $('callback').addEventListener('change', async () => {
     const response = await fetch('/config', {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const config = await response.json();
-    $('clinic').textContent = config.clinic_name + (config.demo ? ' · Demo' : '');
+    $('clinic').textContent = (config.clinic_label || config.clinic_name) + (config.demo ? ' · Demo' : '');
+    $('zone').textContent = config.timezone || '';
+    $('bookingHint').textContent = config.privacy_summary;
     $('privacySummary').textContent = config.privacy_summary;
     $('privacyNotice').textContent = config.privacy_notice;
     $('retention').textContent = `Το ιστορικό παραμένει προσωρινά στον server και διαγράφεται αυτόματα μετά από περίπου ${config.session_minutes} λεπτά αδράνειας. Δεν επανεμφανίζεται μετά από ανανέωση της σελίδας.`;

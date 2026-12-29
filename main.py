@@ -2,7 +2,6 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 import hashlib
 from html import escape
-import json
 import logging
 from pathlib import Path
 import re
@@ -13,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from assistant_service import Assistant, GroqLLM, safety_reply
+from assistant_service import Assistant, CreateArgs, GroqLLM, safety_reply
 from calendar_service import CalendarService
 from communications import DemoMailer, Mailer, SMSSender
 from demo import DemoLLM, MemoryCalendar
@@ -32,6 +31,7 @@ class ChatRequest(BaseModel):
     request_id: UUID = Field(default_factory=uuid4)
     callback_allowed: bool = False
     confirm_id: UUID | None = None
+    booking: CreateArgs | None = None
 
 
 class ConsentRequest(BaseModel):
@@ -87,13 +87,16 @@ def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, st
         app.state.assistant = Assistant(cfg, calendar, assistant_llm, limiter)
         app.state.jobs = Jobs(cfg, calendar, store, mailer, sms)
         task = asyncio.create_task(app.state.jobs.run()) if start_jobs else None
+        mail_check = (asyncio.create_task(asyncio.to_thread(mailer.check_delivery))
+                      if start_jobs and isinstance(mailer, Mailer) and not cfg.demo else None)
         try:
             yield
         finally:
-            if task:
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            for worker in (task, mail_check):
+                if worker:
+                    worker.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await worker
             close = getattr(assistant_llm, 'close', None)
             if close:
                 await close()
@@ -150,6 +153,8 @@ def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, st
         if cfg.presentation and not cfg.demo:
             summary = PRESENTATION_NOTICE
         return {'clinic_name': cfg.clinic_name, 'clinic_phone': cfg.clinic_phone, 'demo': cfg.demo,
+                'doctor_name': cfg.doctor_name, 'doctor_specialty': cfg.doctor_specialty,
+                'clinic_label': cfg.clinic_label, 'timezone': cfg.timezone,
                 'presentation': cfg.presentation,
                 'privacy_summary': summary,
                 'privacy_notice': cfg.privacy_notice or ('Χρησιμοποιήστε αποκλειστικά εικονικά στοιχεία.' if cfg.demo else 'Τα απαραίτητα στοιχεία χρησιμοποιούνται για τη διαχείριση ραντεβού και την επικοινωνία με τη γραμματεία. Αναλυτικές πληροφορίες και δικαιώματα στη σελίδα προσωπικών δεδομένων.'),
@@ -160,7 +165,7 @@ def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, st
     async def privacy():
         # Reading the notice must not require or create a chat session.
         values = {
-            'CLINIC_NAME': cfg.clinic_name,
+            'CLINIC_NAME': cfg.clinic_label,
             'SESSION_MINUTES': str(cfg.session_seconds // 60),
             'ABANDONED_MINUTES': str(cfg.abandoned_seconds // 60),
             'CLINIC_NOTICE': cfg.privacy_notice or 'Δεν έχει συμπληρωθεί ειδική ενημέρωση ιατρείου.',
@@ -178,6 +183,8 @@ def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, st
     @app.post('/chat')
     async def chat(payload: ChatRequest, request: Request, response: Response, background_tasks: BackgroundTasks):
         text = payload.message.strip()
+        if payload.booking and payload.confirm_id is not None:
+            raise HTTPException(422, 'Η προεπισκόπηση και η επιβεβαίωση είναι ξεχωριστά βήματα.')
         if not text or len(text) > cfg.max_message_chars:
             raise HTTPException(422, f'Το μήνυμα πρέπει να έχει 1–{cfg.max_message_chars} χαρακτήρες.')
         if not limiter.allow(identity(request), 'chat', cfg.chat_per_minute):
@@ -185,7 +192,7 @@ def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, st
         session = session_for(request, response)
         async with session.lock:
             request_id = str(payload.request_id)
-            digest = hashlib.sha256(json.dumps([text, payload.callback_allowed, str(payload.confirm_id)]).encode()).hexdigest()
+            digest = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
             if request_id in session.responses:
                 original_digest, cached = session.responses[request_id]
                 if digest != original_digest:
@@ -195,12 +202,14 @@ def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, st
             session.callback_consent = payload.callback_allowed
             if not payload.callback_allowed:
                 session.clear_contact()
-            safe = safety_reply(text)
+            safe = safety_reply(text + (' ' + payload.booking.visit_type if payload.booking else ''))
             if payload.confirm_id is not None:
                 result = await app.state.assistant.approve(session, str(payload.confirm_id), identity(request))
             elif safe:
                 session.proposal = None
                 result = {'response': safe, 'action_completed': False}
+            elif payload.booking:
+                result = await app.state.assistant.form_preview(session, payload.booking, request_id)
             else:
                 result = await app.state.assistant.run(session, text, request_id, identity(request), payload.callback_allowed)
             session.responses[request_id] = (digest, result)

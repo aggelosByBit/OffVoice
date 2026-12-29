@@ -7,7 +7,7 @@ import os
 
 from calendar_service import CalendarService, private
 from communications import Mailer
-from settings import Settings
+from settings import Settings, flag
 
 
 def month_range(month, tz):
@@ -97,15 +97,15 @@ def send_report(calendar, mailer, month):
     }
     rows = ''.join(f'<li>{escape(label)}: <strong>{data[key]}</strong></li>' for key, label in labels.items())
     notes = ''.join(f'<li>{escape(note)}</li>' for note in data['notes'])
-    html = f'<h2>OffVoice AI · Αναφορά {escape(month)}</h2><p>{escape(calendar.settings.doctor_name)}</p><ul>{rows}</ul><h3>Διευκρινίσεις</h3><ul>{notes}</ul>'
+    html = f'<h2>OffVoice AI · Αναφορά {escape(month)}</h2><p>{escape(calendar.settings.clinic_label)}</p><ul>{rows}</ul><h3>Διευκρινίσεις</h3><ul>{notes}</ul>'
     mailer.send(f'OffVoice AI · Μηνιαία αναφορά {month}', html, f'report-{calendar.settings.clinic_id}-{month}')
     return data
 
 
 def should_send(args):
-    scheduled = (os.getenv('RENDER_SERVICE_TYPE') == 'cron'
-                 and os.getenv('RENDER_SERVICE_NAME') == 'offvoice-monthly-report')
-    return args.send or (scheduled and not args.preview)
+    original = os.getenv('RENDER_SERVICE_NAME') == 'offvoice-monthly-report'
+    scheduled = os.getenv('RENDER_SERVICE_TYPE') == 'cron' and flag('MONTHLY_REPORT_ENABLED', original)
+    return not args.preview and (args.send or scheduled)
 
 
 def main():

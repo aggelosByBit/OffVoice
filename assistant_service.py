@@ -43,7 +43,7 @@ class ContactArgs(Arguments):
 SCHEMAS = {
     'find_calendar_event': (CodeArgs, 'Βρίσκει μόνο το ραντεβού που αντιστοιχεί στον πλήρη κωδικό. Ποτέ αναζήτηση με τηλέφωνο ή όνομα.'),
     'check_availability': (AvailabilityArgs, 'Επιστρέφει διαθέσιμες ώρες για συγκεκριμένη ημέρα, χωρίς στοιχεία άλλων ασθενών.'),
-    'create_calendar_event': (CreateArgs, 'Δημιουργεί ραντεβού όταν ο χρήστης έχει ζητήσει κράτηση και δώσει όλα τα απαιτούμενα στοιχεία.'),
+    'create_calendar_event': (CreateArgs, 'Ετοιμάζει μόνο προεπισκόπηση. Κάλεσέ το αμέσως μόλις έχεις όλα τα στοιχεία νέας κράτησης, χωρίς να ζητήσεις πρώτα επιβεβαίωση.'),
     'reschedule_calendar_event': (MoveArgs, 'Μεταφέρει το συγκεκριμένο ραντεβού μετά από αίτημα του κατόχου του κωδικού.'),
     'cancel_calendar_event': (CodeArgs, 'Ακυρώνει το συγκεκριμένο ραντεβού μόνο μετά από σαφές αίτημα ακύρωσης.'),
     'confirm_calendar_event': (CodeArgs, 'Καταγράφει επιβεβαίωση προσέλευσης από τον ασθενή, όχι πραγματική επίσκεψη.'),
@@ -54,8 +54,12 @@ TOOLS = [{'type': 'function', 'function': {'name': name, 'description': descript
 MUTATIONS = {'create_calendar_event', 'reschedule_calendar_event', 'cancel_calendar_event', 'confirm_calendar_event'}
 
 
+def folded(text):
+    return ''.join(c for c in unicodedata.normalize('NFD', text.lower()) if not unicodedata.combining(c))
+
+
 def safety_reply(text):
-    text = ''.join(c for c in unicodedata.normalize('NFD', text.lower()) if not unicodedata.combining(c))
+    text = folded(text)
     urgent = ('δεν μπορω να αναπνευσω', 'δυσκολια στην αναπνοη', 'πονο στο στηθος', 'πονος στο στηθος', 'σοβαρη αιμορραγια', 'κινδυνευει η ζωη')
     if any(phrase in text for phrase in urgent):
         return 'Αν υπάρχει πιθανότητα επείγοντος περιστατικού, καλέστε άμεσα το 112 ή το 166. Το chat εξυπηρετεί διοικητικά αιτήματα και δεν μπορεί να αξιολογήσει την κατάστασή σας.'
@@ -92,7 +96,8 @@ class Assistant:
     def prompt(self, callback_allowed):
         now = self.calendar.now()
         dates = ', '.join((now + timedelta(days=i)).strftime('%A %d/%m/%Y=%Y-%m-%d') for i in range(14))
-        return f'''Είσαι ψηφιακή γραμματεία του {self.settings.clinic_name}. Απαντάς στα ελληνικά, ευγενικά, σύντομα, στον πληθυντικό.
+        return f'''Είσαι η ψηφιακή γραμματεία για το ιατρείο «{self.settings.clinic_name}». Απαντάς στα ελληνικά, ευγενικά, σύντομα, στον πληθυντικό, σε απλό κείμενο χωρίς Markdown.
+Ιατρός: {self.settings.doctor_name or 'δεν έχει δηλωθεί'}. Ειδικότητα: {self.settings.doctor_specialty or 'δεν έχει δηλωθεί'}. Μην επινοείς στοιχεία ιατρείου.
 Τρέχουσα τοπική ημερομηνία και ώρα: {now.isoformat()}. Ημερομηνίες αναφοράς: {dates}.
 Ωράριο {self.settings.open_time:%H:%M}–{self.settings.close_time:%H:%M}, ημέρες εβδομάδας {self.settings.work_days} (0=Δευτέρα). Διάρκεια {self.settings.appointment_minutes} λεπτά.
 Ρόλος: αποκλειστικά διοικητική εξυπηρέτηση. Δεν δίνεις διάγνωση, αγωγή ή θεραπευτικές οδηγίες. Σε πιθανό επείγον παραπέμπεις σε άμεση ιατρική βοήθεια/112/166.
@@ -100,7 +105,8 @@ class Assistant:
 Οι ημερομηνίες χωρίς ζώνη ώρας αναφέρονται στη {self.settings.timezone}. Μη μαντεύεις ελλείποντα στοιχεία ή κωδικούς.
 Για διαθεσιμότητα καλείς check_availability με period morning (πριν τις 13:00), afternoon (από 13:00) ή all. Ποτέ μην αποκαλύπτεις άλλες κρατήσεις ή στοιχεία άλλων ασθενών.
 Για ανάκτηση/μεταφορά/ακύρωση/επιβεβαίωση ζήτησε τον πλήρη κωδικό έξι χαρακτήρων. Τηλέφωνο μόνο του δεν επιτρέπει πρόσβαση. Σε χαμένο κωδικό παραπέμπεις στη γραμματεία {self.settings.clinic_phone}.
-Χρησιμοποίησε find_calendar_event και στη συνέχεια το σωστό εργαλείο για τη σαφή εντολή του χρήστη. Μόνο μια μεταβολή ραντεβού ανά μήνυμα. Τα εργαλεία αλλαγών ετοιμάζουν πρόταση. Η εφαρμογή ζητά τελική επιβεβαίωση με κουμπί. Δεν ανακοινώνεις ποτέ ολοκλήρωση σε ελεύθερο κείμενο.
+Όταν έχεις τα στοιχεία νέας κράτησης και έχει επιλεγεί ώρα, κάλεσε αμέσως create_calendar_event. Ακόμη και μετά το check_availability ή απάντηση «ναι», χρειάζεται αυτή η κλήση. Ετοιμάζει μόνο προεπισκόπηση. Μη ζητήσεις επιβεβαίωση με κείμενο, μην αναφέρεις κουμπί και μην γράψεις δική σου περίληψη κράτησης.
+Για υπάρχον ραντεβού χρησιμοποίησε find_calendar_event και στη συνέχεια το σωστό εργαλείο για τη σαφή εντολή του χρήστη. Μόνο μια μεταβολή ραντεβού ανά μήνυμα. Δεν ανακοινώνεις ποτέ ολοκλήρωση ή νέο κωδικό σε ελεύθερο κείμενο.
 Η καταχώρηση, η επιβεβαίωση προσέλευσης και η πραγματική επίσκεψη είναι διαφορετικές καταστάσεις. Δεν ισχυρίζεσαι ότι επιβεβαίωση σημαίνει επίσκεψη.
 callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο χρήστης δώσει όνομα και τηλέφωνο, κάλεσε record_callback_contact για προσωρινή επανάκληση σε ημιτελές αίτημα.
 Αν callback_allowed=false δεν καταγράφεις επανάκληση. Δεν ισχυρίζεσαι ότι στάλθηκε email ή μήνυμα όταν δεν υπάρχει επιβεβαίωση αποστολής.
@@ -124,9 +130,38 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
                      'confirm_calendar_event': 'Επιβεβαίωση προσέλευσης'}[name] + f' · {old} · {code}'
         if 'start_iso' in args:
             start, end = self.calendar.validate_slot(args['start_iso'])
+            if name == 'create_calendar_event':
+                with self.calendar.service() as service:
+                    if not self.calendar.slot_free(service, start, end):
+                        raise BookingError('SLOT_TAKEN', 'Η ώρα δεν είναι διαθέσιμη. Επιλέξτε άλλη ώρα.')
             label += f" · {start:%d/%m/%Y %H:%M}–{end:%H:%M}"
         return {'id': str(uuid4()), 'tool': name, 'args': args, 'operation': operation,
                 'label': label, 'previous': current['start'] if 'booking_code' in args else None}
+
+    @staticmethod
+    def preview_message(proposal):
+        extra = (' Ο κωδικός κράτησης θα εμφανιστεί μετά την καταχώριση.'
+                 if proposal['tool'] == 'create_calendar_event' else '')
+        return proposal['label'] + '\nΕλέγξτε τα στοιχεία και πατήστε «Επιβεβαίωση».' + extra
+
+    async def form_preview(self, session, booking, request_id):
+        import asyncio
+        session.proposal = None
+        args = booking.model_dump()
+        for field in ('patient_name', 'visit_type'):
+            args[field] = ' '.join(args[field].split())
+            if len(args[field]) < 2:
+                return {'response': 'Συμπληρώστε ονοματεπώνυμο και τύπο επίσκεψης.', 'action_completed': False}
+        name = 'create_calendar_event'
+        operation = self.calendar.action_id(session.token, request_id, name, args)
+        try:
+            proposal = await asyncio.to_thread(self._preview, session, name, args, operation, args['patient_phone'])
+        except BookingError as error:
+            return {'response': error.message, 'action_completed': False}
+        except Exception:
+            return {'response': 'Δεν μπόρεσα να ελέγξω τη διαθεσιμότητα. Δοκιμάστε ξανά.', 'action_completed': False}
+        session.proposal = proposal
+        return {'response': self.preview_message(proposal), 'confirm_id': proposal['id'], 'action_completed': False}
 
     def _commit(self, proposal):
         name, args, op = proposal['tool'], proposal['args'], proposal['operation']
@@ -171,10 +206,14 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
         session.total_turns += 1
         session.callback_boundary = session.total_turns
         session.turns[:] = session.turns[-self.settings.max_turns:]
-        return {'response': final, 'action_completed': True}
+        return {'response': final, 'action_completed': True, 'booking_code': result['booking_code']}
 
     async def run(self, session, text, request_id, identity, callback_allowed):
         import asyncio
+        if session.proposal and folded(text).strip(' .!') in {'ναι', 'ναι παρακαλω', 'επιβεβαιωση', 'επιβεβαιωνω', 'οκ', 'ok', 'yes'}:
+            # A typed acknowledgement can restore the controls but never authorizes a write.
+            return {'response': self.preview_message(session.proposal), 'confirm_id': session.proposal['id'],
+                    'action_completed': False}
         turn = [{'role': 'user', 'content': text}]
         context = [message for old_turn in session.turns[-self.settings.max_turns:] for message in old_turn]
         # Keep complete turns, including all tool results; never truncate half a tool exchange.
@@ -186,13 +225,24 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
         supplied_text = ' '.join(m['content'] for m in context + turn if m.get('role') == 'user')
         uncertain = False
         final = None
+        repairing = False
+        fallback = 'Δεν έγινε καταχώριση. Για νέα κράτηση μπορείτε να συμπληρώσετε τη φόρμα ή να γράψετε όνομα, τηλέφωνο, ημερομηνία, ώρα και τύπο επίσκεψης.'
         try:
-            for _ in range(self.settings.tool_steps):
+            for step in range(self.settings.tool_steps):
                 raw = await self.llm.complete(messages)
                 calls = raw.get('tool_calls') or []
                 if not calls:
                     final = raw.get('content') or 'Παρακαλώ διευκρινίστε το αίτημά σας.'
-                    normalized = ''.join(c for c in unicodedata.normalize('NFD', final.lower()) if not unicodedata.combining(c))
+                    final = final.replace('**', '')
+                    normalized = folded(final)
+                    if re.search(r'κουμπ|πατηστ|κλικ|button|επιβεβαιωστε|μπορειτε να επιβεβαιωσετε|να (?:προχωρησ|κλεισω|καταχωρησ|δημιουργησ)|θα (?:δημιουργησ|καταχωρησ)|κωδικος.*[a-z0-9]{6}\b', normalized):
+                        final = fallback
+                        if repairing or step + 1 == self.settings.tool_steps:
+                            break
+                        repairing = True
+                        messages[0] = {'role': 'system', 'content': messages[0]['content'] +
+                            '\nΔεν έχει ετοιμαστεί πρόταση. Κάλεσε τώρα το αντίστοιχο εργαλείο προεπισκόπησης με τα στοιχεία που έδωσε ο χρήστης. Αν λείπουν στοιχεία, ρώτησε μόνο ποια λείπουν. Μην επινοήσεις στοιχεία.'}
+                        continue
                     if re.search(r'επιβεβαιωθηκ|επιβεβαιωμεν|ακυρωθηκ|μεταφερθηκ|καταχωρ?ηθηκ|καταχωριστηκ|κλειστηκ|κλεισμεν|εκλεισ[αε]|εχει κλειστει|ολοκληρωθηκ|εγινε η κρατηση|booked|confirmed|cancelled', normalized):
                         final = 'Για να ολοκληρωθεί ενέργεια χρειάζεται επιβεβαίωση από το σύστημα. Παρακαλώ διευκρινίστε το αίτημα ή επικοινωνήστε με τη γραμματεία.'
                     break
@@ -257,17 +307,17 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
                             turn.append({'role': 'tool', 'tool_call_id': skipped['id'], 'content': '{"skipped":true}'})
                         break
                 if session.proposal:
-                    final = session.proposal['label'] + '\nΕλέγξτε τα στοιχεία και πατήστε «Επιβεβαίωση». Δεν έχει γίνει ακόμη αλλαγή.'
+                    final = self.preview_message(session.proposal)
                     break
                 if uncertain:
                     final = 'Δεν ήταν δυνατός ο έλεγχος. Δοκιμάστε ξανά ή επικοινωνήστε με τη γραμματεία.'
                     break
-                if not result.get('ok') and result.get('code') in {'MISSING_CODE', 'MISSING_PHONE', 'NOT_FOUND', 'CANCELLED', 'RATE_LIMIT', 'CLOSED_DAY', 'OUT_OF_HOURS', 'PAST_OR_TOO_SOON'}:
+                if not result.get('ok') and result.get('code') in {'MISSING_CODE', 'MISSING_PHONE', 'NOT_FOUND', 'CANCELLED', 'RATE_LIMIT', 'CLOSED_DAY', 'OUT_OF_HOURS', 'PAST_OR_TOO_SOON', 'SLOT_TAKEN', 'TOO_FAR', 'INVALID_PHONE'}:
                     final = result['message']
                     break
         except Exception:
             session.proposal = None
-            final = 'Υπάρχει προσωρινό πρόβλημα εξυπηρέτησης. Παρακαλώ δοκιμάστε αργότερα ή επικοινωνήστε με τη γραμματεία.'
+            final = fallback if repairing else 'Υπάρχει προσωρινό πρόβλημα εξυπηρέτησης. Παρακαλώ δοκιμάστε αργότερα ή επικοινωνήστε με τη γραμματεία.'
             # An incomplete tool exchange is not retained in the next request context.
             turn = [{'role': 'user', 'content': text}]
         final = final or 'Δεν ολοκληρώθηκε κάποια μεταβολή. Παρακαλώ διευκρινίστε το αίτημα ή επικοινωνήστε με τη γραμματεία.'

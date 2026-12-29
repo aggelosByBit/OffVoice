@@ -41,6 +41,14 @@ def private(event):
     return event.get('extendedProperties', {}).get('private', {})
 
 
+def new_booking_code():
+    # Keep the six-character format, with at least one letter and one digit.
+    while True:
+        code = ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+        if not code.isalpha() and not code.isdigit():
+            return code
+
+
 class CalendarService:
     def __init__(self, settings: Settings, service_factory=None, now=None):
         self.settings = settings
@@ -163,7 +171,7 @@ class CalendarService:
             'end': end or event.get('end', {}).get('dateTime', ''),
             'previous_start': event.get('start', {}).get('dateTime', '') if moved else '',
             'previous_end': event.get('end', {}).get('dateTime', '') if moved else '',
-            'booking_code': self.booking_code(event), 'clinic_name': self.settings.clinic_name,
+            'booking_code': self.booking_code(event), 'clinic_name': self.settings.clinic_label,
             'timezone': self.settings.timezone, 'event_id': event['id'], 'calendar_id': self.settings.calendar_id,
         }
 
@@ -245,7 +253,7 @@ class CalendarService:
             if not self.slot_free(service, start, end):
                 raise BookingError('SLOT_TAKEN', 'Η ώρα δεν είναι διαθέσιμη. Επιλέξτε άλλη ώρα.')
             for _ in range(5):
-                code = ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+                code = new_booking_code()
                 try:
                     self.lookup(service, code)
                 except BookingError as error:
