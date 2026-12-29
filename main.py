@@ -1,380 +1,244 @@
-import datetime
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import hashlib
+from html import escape
 import json
-import os
-import zoneinfo
+import logging
+from pathlib import Path
+import re
+from uuid import UUID, uuid4
 
-from calendar_service import (
-    cancel_calendar_event,
-    check_calendar_events,
-    create_calendar_event,
-    find_calendar_event,
-    reschedule_calendar_event,
-)
-from fastapi import BackgroundTasks, FastAPI
-from fastapi.responses import HTMLResponse
-from groq import Groq
-from pydantic import BaseModel
-import resend
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 
-# --- CONFIGURATION & API KEYS ---
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-RESEND_API_KEY = os.getenv("RESEND_API_KEY")
-DOCTOR_NOTIFICATION_EMAIL = os.getenv("DOCTOR_NOTIFICATION_EMAIL", "your_email@gmail.com")
+from assistant_service import Assistant, GroqLLM, safety_reply
+from calendar_service import CalendarService
+from communications import DemoMailer, Mailer, SMSSender
+from demo import DemoLLM, MemoryCalendar
+from jobs import Jobs
+from session_store import RateLimiter, SessionStore
+from settings import Settings, PRESENTATION_NOTICE
 
-ACTIVE_MODEL = "qwen/qwen3.8-27b"
-client = Groq(api_key=GROQ_API_KEY)
-
-# Αρχικοποίηση Resend API Key
-resend.api_key = RESEND_API_KEY
-
-
-# --- UNIVERSAL EMAIL NOTIFICATION FUNCTION ---
-def send_doctor_notification(doctor_email: str, event_type: str, details: dict):
-    """
-    Στέλνει ειδοποίηση email στον γιατρό για Νέο Ραντεβού, Ακύρωση ή Αλλαγή.
-    event_type: 'CREATE' | 'CANCEL' | 'RESCHEDULE'
-    """
-    try:
-        if not resend.api_key:
-            print("⚠️ RESEND_API_KEY δεν έχει οριστεί στα Environment Variables.")
-            return
-
-        if event_type == "CREATE":
-            subject = f"🔔 Νέο Ραντεβού: {details.get('summary', 'Ασθενής')}"
-            title = "Νέο Προγραμματισμένο Ραντεβού"
-            color = "#0056b3"
-            body = f"""
-                <p><b>👤 Στοιχεία / Αιτία:</b> {details.get('summary', 'Δεν δηλώθηκε')}</p>
-                <p><b>📞 Τηλέφωνο Ασθενούς:</b> {details.get('patient_phone', 'Δεν δηλώθηκε')}</p>
-                <p><b>📅 Έναρξη (ISO):</b> {details.get('start_iso', 'Δεν δηλώθηκε')}</p>
-                <p><b>⏰ Λήξη (ISO):</b> {details.get('end_iso', 'Δεν δηλώθηκε')}</p>
-                <p><b>ℹ️ Αποτέλεσμα Calendar:</b> {details.get('tool_result', '')}</p>
-            """
-        elif event_type == "CANCEL":
-            subject = f"❌ Ακύρωση Ραντεβού: {details.get('booking_code_or_phone')}"
-            title = "Ακύρωση Ραντεβού"
-            color = "#dc3545"
-            body = f"""
-                <p><b>🆔 Κωδικός / Τηλέφωνο:</b> <code>{details.get('booking_code_or_phone')}</code></p>
-                <p><b>ℹ️ Κατάσταση:</b> {details.get('tool_result', '')}</p>
-            """
-        elif event_type == "RESCHEDULE":
-            subject = f"🔄 Αλλαγή Ώρας Ραντεβού: {details.get('booking_code_or_phone')}"
-            title = "Μεταφορά / Αλλαγή Ώρας Ραντεβού"
-            color = "#d97706"
-            body = f"""
-                <p><b>🆔 Κωδικός / Τηλέφωνο:</b> <code>{details.get('booking_code_or_phone')}</code></p>
-                <p><b>📅 Νέα Έναρξη (ISO):</b> {details.get('new_start_iso')}</p>
-                <p><b>⏰ Νέα Λήξη (ISO):</b> {details.get('new_end_iso')}</p>
-                <p><b>ℹ️ Κατάσταση:</b> {details.get('tool_result', '')}</p>
-            """
-        else:
-            return
-
-        params = {
-            "from": "OffVoice AI <onboarding@resend.dev>",
-            "to": [doctor_email],
-            "subject": subject,
-            "html": f"""
-            <div style="font-family: Arial, sans-serif; color: #333; max-width: 600px; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
-                <h2 style="color: {color}; margin-top: 0;">{title}</h2>
-                <p>Ο ψηφιακός βοηθός <b>OffVoice AI</b> επεξεργάστηκε μια ενέργεια στο Google Calendar.</p>
-                <hr style="border: none; border-top: 1px solid #eee; margin: 15px 0;">
-                {body}
-                <hr style="border: none; border-top: 1px solid #eee; margin: 15px 0;">
-                <p style="font-size: 12px; color: #777;">OffVoice AI System • Αυτόματη ειδοποίηση ιατρείου</p>
-            </div>
-            """,
-        }
-
-        response = resend.Emails.send(params)
-        print(f"✅ Email ειδοποίησης ({event_type}) στάλθηκε στο {doctor_email}. ID: {response.get('id')}")
-
-    except Exception as e:
-        print(f"❌ Σφάλμα κατά την αποστολή email μέσω Resend: {e}")
-
-
-tools = [
-    {
-        "type": "function",
-        "function": {
-            "name": "find_calendar_event",
-            "description": "Αναζητά τα στοιχεία ενός ραντεβού με βάση τον 6ψήφιο κωδικό ή τηλέφωνο.",
-            "parameters": {
-                "type": "object",
-                "properties": {"booking_code_or_phone": {"type": "string"}},
-                "required": ["booking_code_or_phone"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "create_calendar_event",
-            "description": "Καταχωρεί νέο ραντεβού.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "summary": {"type": "string"},
-                    "patient_phone": {"type": "string"},
-                    "start_iso": {"type": "string"},
-                    "end_iso": {"type": "string"},
-                },
-                "required": ["summary", "patient_phone", "start_iso", "end_iso"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "cancel_calendar_event",
-            "description": "Διαγράφει οριστικά ένα ραντεβού.",
-            "parameters": {
-                "type": "object",
-                "properties": {"booking_code_or_phone": {"type": "string"}},
-                "required": ["booking_code_or_phone"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "reschedule_calendar_event",
-            "description": "Μεταφέρει ραντεβού σε νέα ώρα.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "booking_code_or_phone": {"type": "string"},
-                    "new_start_iso": {"type": "string"},
-                    "new_end_iso": {"type": "string"},
-                },
-                "required": ["booking_code_or_phone", "new_start_iso", "new_end_iso"],
-            },
-        },
-    },
-]
-
-
-def get_system_prompt():
-    today_dt = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Athens"))
-    days_gr = ["Δευτέρα", "Τρίτη", "Τετάρτη", "Πέμπτη", "Παρασκευή", "Σάββατο", "Κυριακή"]
-
-    dates_reference = f"=== ΗΜΕΡΟΛΟΓΙΟ (ΣΗΜΕΡΑ: {days_gr[today_dt.weekday()]} {today_dt.strftime('%d/%m/%Y')}) ===\n"
-    for i in range(14):
-        day = today_dt + datetime.timedelta(days=i)
-        dates_reference += f"- {days_gr[day.weekday()]} {day.strftime('%d/%m/%Y')} -> ISO: {day.strftime('%Y-%m-%d')}\n"
-
-    return f"""
-Είσαι η ψηφιακή βοηθός (AI Receptionist) του Δοκιμαστικού Ιατρείου (Δρ. TEST - Γυναικολόγος / Μαιευτήρας).
-
-{dates_reference}
-
-=== ΚΑΝΟΝΕΣ ΕΠΙΚΟΙΝΩΝΙΑΣ (ΑΥΣΤΗΡΟ) ===
-1. ΣΤΥΛ: Απαντάς ΠΑΝΤΑ σύντομα, επαγγελματικά και ευγενικά (1-2 προτάσεις το πολύ).
-2. ΣΥΛΛΟΓΗ ΣΤΟΙΧΕΙΩΝ (ΑΜΕΣΗ & ΟΙΚΟΝΟΜΙΚΗ):
-   - Όταν ο χρήστης θέλει να κλείσει ραντεβού και δεν έχει δώσει όλα τα στοιχεία, ΖΗΤΑ ΤΑ ΟΛΑ ΜΑΖΙ ΣΕ ΕΝΑ ΜΗΝΥΜΑ:
-     "Παρακαλώ σημειώστε μου: 1) Ονοματεπώνυμο, 2) Τηλέφωνο, 3) Επιθυμητή ημερομηνία/ώρα και 4) Αιτία επίσκεψης."
-   - ΑΠΑΓΟΡΕΥΕΤΑΙ να ζητάς τα στοιχεία ένα-ένα σε ξεχωριστά μηνύματα.
-3. ΑΠΑΓΟΡΕΥΣΗ ΠΕΡΙΤΤΩΝ ΠΛΗΡΟΦΟΡΙΩΝ:
-   - ΜΗΝ εξηγείς ΠΟΤΕ στον χρήστη τεχνικούς κανόνες (π.χ. για 30 λεπτά, για συγκρούσεις ραντεβού, ή για το τι είναι διαθέσιμο).
-   - ΜΗΝ αναφέρεις ΠΟΤΕ ποιες ώρες είναι κατειλημμένες.
-   - Για αλλαγή ραντεβού, μόλις βρεθεί ο κωδικός, ρώτα ΑΠΛΑ: "Ποια νέα ημερομηνία και ώρα επιθυμείτε;"
-4. GDPR: Απαγορεύεται η αποκάλυψη στοιχείων άλλων ασθενών.
-5. OUT-OF-SCOPE: Αρνήσου ευγενικά ερωτήσεις εκτός ιατρείου.
-6. ΛΕΙΤΟΥΡΓΙΑ 🏥: Δευτέρα έως Παρασκευή 09:00 - 17:00 (30 λεπτά ανά ραντεβού).
-
-=== ΛΕΙΤΟΥΡΓΙΕΣ ===
-1. ΝΕΟ ΡΑΝΤΕΒΟΥ: Μόλις συγκεντρωθούν και τα 4 στοιχεία (Ονοματεπώνυμο, Τηλέφωνο, Ημερομηνία & Ώρα, Αιτία), καλείς `create_calendar_event`.
-2. ΑΛΛΑΓΗ / ΑΚΥΡΩΣΗ: Ζητάς τον κωδικό ή τηλέφωνο, καλείς `find_calendar_event`, και μετά προχωράς σε αλλαγή ή ακύρωση.
-
-=== ΔΙΑΘΕΣΙΜΟΤΗΤΑ ===
-{check_calendar_events()}
-"""
-
-
-app = FastAPI()
-chat_history = [{"role": "system", "content": get_system_prompt()}]
+log = logging.getLogger('offvoice')
+BASE_DIR = Path(__file__).parent
+COOKIE = 'offvoice_session'
 
 
 class ChatRequest(BaseModel):
-    message: str
+    model_config = ConfigDict(extra='forbid')
+    message: str = Field(min_length=1, max_length=10000)
+    request_id: UUID = Field(default_factory=uuid4)
+    callback_allowed: bool = False
+    confirm_id: UUID | None = None
 
 
-HTML_CONTENT = """
-<!DOCTYPE html>
-<html lang="el">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Δρ. TEST - AI Assistant</title>
-    <style>
-        body { font-family: 'Segoe UI', sans-serif; background: #f4f7f6; margin: 0; padding: 10px; display: flex; justify-content: center; }
-        .chat-container { width: 100%; max-width: 450px; background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); overflow: hidden; display: flex; flex-direction: column; height: 80vh; }
-        .chat-header { background: #0056b3; color: white; padding: 15px; text-align: center; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
-        .reset-btn { background: #dc3545; color: white; border: none; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 12px; }
-        .chat-messages { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-        .message { max-width: 85%; padding: 10px 14px; border-radius: 15px; font-size: 14px; line-height: 1.4; white-space: pre-wrap; }
-        .user-message { background: #0056b3; color: white; align-self: flex-end; border-bottom-right-radius: 2px; }
-        .bot-message { background: #e9ecef; color: #333; align-self: flex-start; border-bottom-left-radius: 2px; }
-        .chat-input { display: flex; padding: 10px; border-top: 1px solid #ddd; background: #fff; }
-        .chat-input input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 20px; outline: none; }
-        .chat-input button { background: #0056b3; color: white; border: none; padding: 10px 15px; margin-left: 8px; border-radius: 50%; cursor: pointer; }
-    </style>
-</head>
-<body>
-    <div class="chat-container">
-        <div class="chat-header">
-            <span>Δρ. TEST - AI Assistant (Test Mode)</span>
-            <button class="reset-btn" onclick="resetChat()">Επαναφορά</button>
-        </div>
-        <div class="chat-messages" id="messages">
-            <div class="message bot-message">ℹ️ <b>Ενημέρωση GDPR</b>: Με τη συνέχιση της συνομιλίας, αποδέχεστε τη συλλογή και επεξεργασία των βασικών στοιχείων σας αποκλειστικά για τον προγραμματισμό του ραντεβού σας.<br><br>Γεια σας! Είμαι η ψηφιακή βοηθός του Δοκιμαστικού Ιατρείου (Δρ. TEST). Πώς μπορώ να σας εξυπηρετήσω;</div>
-        </div>
-        <div class="chat-input">
-            <input type="text" id="userInput" placeholder="Γράψτε το μήνυμά σας..." onkeypress="handleKeyPress(event)">
-            <button onclick="sendMessage()">➤</button>
-        </div>
-    </div>
-    <script>
-        async function sendMessage() {
-            const input = document.getElementById('userInput');
-            const message = input.value.trim();
-            if (!message) return;
-            appendMessage(message, 'user-message');
-            input.value = '';
-            try {
-                const response = await fetch('/chat', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: message })
-                });
-                const data = await response.json();
-                appendMessage(data.response, 'bot-message');
-            } catch (error) {
-                appendMessage('Σφάλμα επικοινωνίας.', 'bot-message');
-            }
+class ConsentRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    callback_allowed: bool
+
+
+class BodyLimit:
+    def __init__(self, app, maximum=16000):
+        self.app, self.maximum = app, maximum
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http' or scope['method'] not in {'POST', 'PUT', 'PATCH'}:
+            return await self.app(scope, receive, send)
+        chunks, size = [], 0
+        while True:
+            item = await receive()
+            if item['type'] == 'http.disconnect':
+                return
+            size += len(item.get('body', b''))
+            if size > self.maximum:
+                return await JSONResponse({'detail': 'Το μήνυμα είναι πολύ μεγάλο.'}, status_code=413)(scope, receive, send)
+            chunks.append(item.get('body', b''))
+            if not item.get('more_body'):
+                break
+        delivered = False
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {'type': 'http.request', 'body': b''.join(chunks), 'more_body': False}
+            return await receive()
+        await self.app(scope, replay, send)
+
+
+def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, start_jobs=True):
+    cfg = settings or Settings.from_env()
+    store = SessionStore(cfg)
+    limiter = RateLimiter(cfg.session_secret)
+    memory = MemoryCalendar() if cfg.demo and calendar is None else None
+    calendar = calendar or CalendarService(cfg, service_factory=(lambda: memory) if memory else None)
+    if cfg.demo:
+        mailer = mailer or DemoMailer()
+        mailer.settings = cfg
+    else:
+        mailer = mailer or Mailer(cfg)
+    sms = sms or SMSSender(cfg)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        cfg.validate()
+        assistant_llm = llm or (DemoLLM() if cfg.demo else GroqLLM(cfg))
+        app.state.assistant = Assistant(cfg, calendar, assistant_llm, limiter)
+        app.state.jobs = Jobs(cfg, calendar, store, mailer, sms)
+        task = asyncio.create_task(app.state.jobs.run()) if start_jobs else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            close = getattr(assistant_llm, 'close', None)
+            if close:
+                await close()
+            store.sessions.clear()
+
+    app = FastAPI(title='OffVoice AI', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(BodyLimit)
+    app.state.settings, app.state.sessions = cfg, store
+    app.state.calendar, app.state.mailer = calendar, mailer
+
+    @app.middleware('http')
+    async def security(request, call_next):
+        if request.method in {'POST', 'PUT', 'DELETE'}:
+            expected = cfg.public_origin or str(request.base_url).rstrip('/')
+            origin = request.headers.get('origin')
+            if (origin and origin.rstrip('/') != expected) or request.headers.get('sec-fetch-site') == 'cross-site':
+                return JSONResponse({'detail': 'Μη επιτρεπτή προέλευση.'}, status_code=403)
+        response = await call_next(request)
+        response.headers.update({
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'SAMEORIGIN',
+            'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'self'",
+        })
+        if cfg.secure_cookie:
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000'
+        return response
+
+    def identity(request):
+        # Do not trust arbitrary X-Forwarded-For headers; configure trusted proxies in Uvicorn.
+        return request.client.host if request.client else 'unknown'
+
+    def session_for(request, response):
+        session = store.get(request.cookies.get(COOKIE))
+        if not session:
+            if not limiter.allow(identity(request), 'new-session', 15, 600):
+                raise HTTPException(429, 'Πολλές νέες συνομιλίες. Παρακαλώ δοκιμάστε αργότερα.')
+            try:
+                session = store.create()
+            except OverflowError:
+                raise HTTPException(503, 'Η υπηρεσία εξυπηρετεί πολλά αιτήματα. Δοκιμάστε σε λίγο.') from None
+        response.set_cookie(COOKIE, session.token, httponly=True, secure=cfg.secure_cookie, samesite='lax', path='/')
+        return session
+
+    @app.get('/', response_class=HTMLResponse)
+    async def homepage(request: Request, response: Response):
+        session_for(request, response)
+        return (BASE_DIR / 'static' / 'index.html').read_text(encoding='utf-8')
+
+    @app.get('/config')
+    async def public_config():
+        summary = ('Προσομοίωση με εικονικά στοιχεία. Δεν γίνονται πραγματικές κρατήσεις ή αποστολές.'
+                   if cfg.demo else
+                   f'Συνομιλείτε με βοηθό AI για ραντεβού. Χρησιμοποιούνται υπηρεσίες AI, ημερολογίου και email. Μην στέλνετε εξετάσεις ή αναλυτικό ιατρικό ιστορικό.')
+        if cfg.presentation and not cfg.demo:
+            summary = PRESENTATION_NOTICE
+        return {'clinic_name': cfg.clinic_name, 'clinic_phone': cfg.clinic_phone, 'demo': cfg.demo,
+                'presentation': cfg.presentation,
+                'privacy_summary': summary,
+                'privacy_notice': cfg.privacy_notice or ('Χρησιμοποιήστε αποκλειστικά εικονικά στοιχεία.' if cfg.demo else 'Τα απαραίτητα στοιχεία χρησιμοποιούνται για τη διαχείριση ραντεβού και την επικοινωνία με τη γραμματεία. Αναλυτικές πληροφορίες και δικαιώματα στη σελίδα προσωπικών δεδομένων.'),
+                'session_minutes': cfg.session_seconds // 60, 'abandoned_minutes': cfg.abandoned_seconds // 60,
+                'max_message_chars': cfg.max_message_chars}
+
+    @app.get('/privacy', response_class=HTMLResponse)
+    async def privacy():
+        # Reading the notice must not require or create a chat session.
+        values = {
+            'CLINIC_NAME': cfg.clinic_name,
+            'SESSION_MINUTES': str(cfg.session_seconds // 60),
+            'ABANDONED_MINUTES': str(cfg.abandoned_seconds // 60),
+            'CLINIC_NOTICE': cfg.privacy_notice or 'Δεν έχει συμπληρωθεί ειδική ενημέρωση ιατρείου.',
+            'CONTEXT_NOTICE': ('Η λειτουργία Demo χρησιμοποιεί προσομοιωμένες υπηρεσίες και μόνο εικονικά στοιχεία.'
+                               if cfg.demo else
+                               'Η ενημέρωση αφορά τη διαχείριση αιτημάτων ραντεβού μέσω βοηθού AI. Για πληροφορίες και άσκηση δικαιωμάτων απευθυνθείτε στο ιατρείο.'),
         }
-        async function resetChat() {
-            await fetch('/reset', { method: 'POST' });
-            document.getElementById('messages').innerHTML = `
-                <div class="message bot-message">ℹ️ <b>Ενημέρωση GDPR</b>: Με τη συνέχιση της συνομιλίας, αποδέχεστε τη συλλογή και επεξεργασία των βασικών στοιχείων σας αποκλειστικά για τον προγραμματισμό του ραντεβού σας.<br><br>Γεια σας! Είμαι η ψηφιακή βοηθός του Δοκιμαστικού Ιατρείου (Δρ. TEST). Πώς μπορώ να σας εξυπηρετήσω;</div>
-            `;
-        }
-        function appendMessage(text, className) {
-            const messagesDiv = document.getElementById('messages');
-            const msg = document.createElement('div');
-            msg.className = `message ${className}`;
-            msg.innerText = text;
-            messagesDiv.appendChild(msg);
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-        }
-        function handleKeyPress(e) { if (e.key === 'Enter') sendMessage(); }
-    </script>
-</body>
-</html>
-"""
+        template = (BASE_DIR / 'static' / 'privacy.html').read_text(encoding='utf-8')
+        return re.sub(r'\{\{([A-Z_]+)\}\}', lambda m: escape(values[m[1]]), template)
+
+    @app.get('/health')
+    async def health():
+        return {'status': 'ok', 'mode': 'demo' if cfg.demo else 'configured', 'reminders_enabled': cfg.reminders_enabled}
+
+    @app.post('/chat')
+    async def chat(payload: ChatRequest, request: Request, response: Response, background_tasks: BackgroundTasks):
+        text = payload.message.strip()
+        if not text or len(text) > cfg.max_message_chars:
+            raise HTTPException(422, f'Το μήνυμα πρέπει να έχει 1–{cfg.max_message_chars} χαρακτήρες.')
+        if not limiter.allow(identity(request), 'chat', cfg.chat_per_minute):
+            raise HTTPException(429, 'Πολλά μηνύματα. Περιμένετε λίγο πριν συνεχίσετε.')
+        session = session_for(request, response)
+        async with session.lock:
+            request_id = str(payload.request_id)
+            digest = hashlib.sha256(json.dumps([text, payload.callback_allowed, str(payload.confirm_id)]).encode()).hexdigest()
+            if request_id in session.responses:
+                original_digest, cached = session.responses[request_id]
+                if digest != original_digest:
+                    raise HTTPException(409, 'Ο ίδιος κωδικός αιτήματος χρησιμοποιήθηκε με διαφορετικό περιεχόμενο.')
+                return cached
+            session.last_seen = store.now()
+            session.callback_consent = payload.callback_allowed
+            if not payload.callback_allowed:
+                session.clear_contact()
+            safe = safety_reply(text)
+            if payload.confirm_id is not None:
+                result = await app.state.assistant.approve(session, str(payload.confirm_id), identity(request))
+            elif safe:
+                session.proposal = None
+                result = {'response': safe, 'action_completed': False}
+            else:
+                result = await app.state.assistant.run(session, text, request_id, identity(request), payload.callback_allowed)
+            session.responses[request_id] = (digest, result)
+            while len(session.responses) > 20:
+                session.responses.pop(next(iter(session.responses)))
+            if result.get('action_completed'):
+                async def flush_safely():
+                    try:
+                        await asyncio.to_thread(app.state.jobs.flush_notifications)
+                    except Exception:
+                        log.warning('appointment_notification_remains_in_calendar_outbox')
+                background_tasks.add_task(flush_safely)
+            return result
+
+    @app.post('/callback-consent')
+    async def callback_consent(payload: ConsentRequest, request: Request, response: Response):
+        session = session_for(request, response)
+        async with session.lock:
+            session.callback_consent = payload.callback_allowed
+            if not payload.callback_allowed:
+                session.clear_contact()
+        return {'ok': True}
+
+    @app.post('/reset')
+    async def reset(request: Request, response: Response):
+        session = store.get(request.cookies.get(COOKIE))
+        if session:
+            async with session.lock:
+                session.clear_contact()
+                session.turns.clear()
+                session.proposal = None
+                session.responses.clear()
+                store.discard(session.token)
+        response.delete_cookie(COOKIE, path='/', secure=cfg.secure_cookie, httponly=True, samesite='lax')
+        return {'status': 'ok'}
+
+    app.mount('/static', StaticFiles(directory=BASE_DIR / 'static'), name='static')
+    return app
 
 
-@app.get("/", response_class=HTMLResponse)
-def get_webpage():
-    return HTML_CONTENT
-
-
-@app.post("/chat")
-async def chat_endpoint(request: ChatRequest, background_tasks: BackgroundTasks):
-    global chat_history
-    try:
-        chat_history[0] = {"role": "system", "content": get_system_prompt()}
-        chat_history.append({"role": "user", "content": request.message})
-
-        completion = client.chat.completions.create(
-            model=ACTIVE_MODEL,
-            messages=chat_history,
-            tools=tools,
-            tool_choice="auto",
-            temperature=0.0,
-        )
-        response_message = completion.choices[0].message
-
-        if response_message.tool_calls:
-            for tool_call in response_message.tool_calls:
-                func_name = tool_call.function.name
-                args = json.loads(tool_call.function.arguments)
-                tool_result = ""
-
-                if func_name == "find_calendar_event":
-                    tool_result = find_calendar_event(args.get("booking_code_or_phone"))
-
-                elif func_name == "create_calendar_event":
-                    tool_result = create_calendar_event(
-                        args.get("summary"),
-                        args.get("patient_phone"),
-                        args.get("start_iso"),
-                        args.get("end_iso"),
-                    )
-                    background_tasks.add_task(
-                        send_doctor_notification,
-                        doctor_email=DOCTOR_NOTIFICATION_EMAIL,
-                        event_type="CREATE",
-                        details={
-                            "summary": args.get("summary"),
-                            "patient_phone": args.get("patient_phone"),
-                            "start_iso": args.get("start_iso"),
-                            "end_iso": args.get("end_iso"),
-                            "tool_result": tool_result,
-                        },
-                    )
-
-                elif func_name == "cancel_calendar_event":
-                    tool_result = cancel_calendar_event(args.get("booking_code_or_phone"))
-                    background_tasks.add_task(
-                        send_doctor_notification,
-                        doctor_email=DOCTOR_NOTIFICATION_EMAIL,
-                        event_type="CANCEL",
-                        details={
-                            "booking_code_or_phone": args.get("booking_code_or_phone"),
-                            "tool_result": tool_result,
-                        },
-                    )
-
-                elif func_name == "reschedule_calendar_event":
-                    tool_result = reschedule_calendar_event(
-                        args.get("booking_code_or_phone"),
-                        args.get("new_start_iso"),
-                        args.get("new_end_iso"),
-                    )
-                    background_tasks.add_task(
-                        send_doctor_notification,
-                        doctor_email=DOCTOR_NOTIFICATION_EMAIL,
-                        event_type="RESCHEDULE",
-                        details={
-                            "booking_code_or_phone": args.get("booking_code_or_phone"),
-                            "new_start_iso": args.get("new_start_iso"),
-                            "new_end_iso": args.get("new_end_iso"),
-                            "tool_result": tool_result,
-                        },
-                    )
-
-                chat_history.append(response_message)
-                chat_history.append({"role": "tool", "tool_call_id": tool_call.id, "content": tool_result})
-
-                second_completion = client.chat.completions.create(
-                    model=ACTIVE_MODEL, messages=chat_history, temperature=0.0
-                )
-                bot_response = second_completion.choices[0].message.content
-                chat_history.append({"role": "assistant", "content": bot_response})
-                return {"response": bot_response}
-
-        bot_response = response_message.content
-        chat_history.append({"role": "assistant", "content": bot_response})
-        return {"response": bot_response}
-
-    except Exception as e:
-        return {"response": f"Σφάλμα AI: {str(e)}"}
-
-
-@app.post("/reset")
-async def reset_endpoint():
-    global chat_history
-    chat_history = [{"role": "system", "content": get_system_prompt()}]
-    return {"status": "ok"}
+app = create_app()

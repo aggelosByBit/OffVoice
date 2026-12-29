@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OffVoice AI · Ψηφιακή γραμματεία</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="chat-container">
+    <header>
+      <svg aria-hidden="true" width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 32H5l2-8A15 15 0 1 1 12 32Z"/><path d="m13 19 5 5 9-10" stroke="#77e3cc"/></svg>
+      <div><strong>OffVoice <span>AI</span></strong><small id="clinic">Ψηφιακή γραμματεία</small></div>
+      <button id="reset" type="button" disabled>Διαγραφή συνομιλίας</button>
+    </header>
+    <section class="privacy-short" aria-label="Σύντομη ενημέρωση προσωπικών δεδομένων">
+      <p id="privacySummary">Συνομιλείτε με βοηθό AI για τη διαχείριση ραντεβού. Μην στέλνετε εξετάσεις ή αναλυτικό ιατρικό ιστορικό.</p>
+      <a href="/privacy" target="_blank" rel="noopener noreferrer">Προσωπικά δεδομένα και δικαιώματά σας</a>
+    </section>
+    <details class="privacy"><summary>Προσωπικά δεδομένα και χρόνος διατήρησης</summary><p id="privacyNotice"></p><p id="retention"></p><p>Το κλείσιμο της σελίδας δεν εγγυάται άμεση διαγραφή στον server. Η «Διαγραφή συνομιλίας» διαγράφει τη συγκεκριμένη συνομιλία από την εφαρμογή και ακυρώνει εκκρεμή επανάκληση. Τα καταχωρημένα ραντεβού, τα email και τυχόν αντίγραφα στους παρόχους έχουν χωριστούς κανόνες διατήρησης.</p><a href="/privacy" target="_blank" rel="noopener noreferrer">Αναλυτική ενημέρωση και δικαιώματα</a></details>
+    <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+    <div id="shortcuts" hidden>
+      <button type="button" data-intent="Θα ήθελα νέο ραντεβού.">Νέο ραντεβού</button>
+      <button type="button" data-intent="Θα ήθελα να μεταφέρω το ραντεβού μου.">Μεταφορά</button>
+      <button type="button" data-intent="Θα ήθελα να ακυρώσω ένα ραντεβού.">Ακύρωση</button>
+    </div>
+    <div id="decision" hidden>
+      <button id="confirm" type="button">Επιβεβαίωση</button>
+      <button id="revise" type="button">Διόρθωση στοιχείων</button>
+    </div>
+    <div class="callback"><label><input id="callback" type="checkbox" disabled> Επιθυμώ επανάκληση από τη γραμματεία αν αφήσω το αίτημα ημιτελές.</label><small id="callbackInfo"></small></div>
+    <p id="status" role="status"></p>
+    <button id="retry" type="button" hidden>Επανάληψη του ίδιου αιτήματος</button>
+    <form id="chatForm"><label class="visually-hidden" for="message">Μήνυμα</label><input id="message" autocomplete="off" placeholder="Γράψτε το μήνυμά σας…" required maxlength="1500" disabled><button id="send" type="submit" disabled>Αποστολή</button></form>
+    <footer>Για ιατρική συμβουλή επικοινωνήστε με γιατρό. Για επείγουσα βοήθεια: 112 / 166.</footer>
+  </main>
+</body>
+</html>
