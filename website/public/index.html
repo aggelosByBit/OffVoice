@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="el"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OffVoice AI | Ψηφιακή γραμματεία για ιατρεία</title>
+<meta name="description" content="Ραντεβού από συνομιλία ή πίνακα διαθέσιμων ωρών. Το OffVoice συνδέεται με το Google Calendar και ενημερώνει το ιατρείο με email και μηνιαία αναφορά.">
+<link rel="stylesheet" href="assets/site.css"><script defer src="assets/site.js"></script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Στο περιεχόμενο</a>
+<header><div class="wrap bar">
+<a class="brand" href="#top"><img width="198" height="66" src="assets/offvoice-logo.png" alt="OffVoice AI, ψηφιακή γραμματεία ιατρείων"></a>
+<nav id="nav" aria-label="Κύρια πλοήγηση"><a href="#demo">Παράδειγμα</a><a href="#how">Λειτουργίες</a><a href="#report">Αναφορά</a><a href="#pricing">Τιμές</a><a href="#faq">Ερωτήσεις</a></nav>
+<a href="#contact" class="btn small">Ζητήστε επίδειξη</a><button type="button" id="menu" aria-expanded="false" aria-controls="nav">Μενού</button>
+</div></header>
+<main id="main">
+<section class="hero"><div class="wrap split">
+<div class="intro">
+<p class="eyebrow">Ψηφιακή γραμματεία για ιδιωτικά ιατρεία</p>
+<h1>Ο ασθενής διαλέγει ώρα.<br><em>Το ιατρείο ενημερώνεται.</em></h1>
+<p class="lead">Με ένα μήνυμα ή με ένα κλικ στον πίνακα διαθεσιμότητας, ο ασθενής βρίσκει ώρα που τον εξυπηρετεί. Το OffVoice ελέγχει το Google Calendar και ζητά επιβεβαίωση πριν κλείσει το ραντεβού.</p>
+<div class="links"><a class="btn" href="#contact">Ζητήστε παρουσίαση</a><a class="download" href="OffVoice-Clinics.pdf" download>Παρουσίαση σε PDF</a></div>
+<p class="support">Ένας γιατρός · Ένα ημερολόγιο · Το δικό σας ωράριο</p>
+</div>
+<div class="example" id="demo">
+<div class="cap"><svg viewBox="0 0 42 42" width="38" height="38" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 33H5l2-8A15 15 0 1 1 12 33Z"/><path d="m13 19 5 5 9-10" stroke="#77e3cc"/></svg><div><strong>Δοκιμαστικό Ιατρείο</strong><small>OffVoice AI</small></div><small class="badge">Προσομοίωση</small></div>
+<div class="tabrow" role="group" aria-label="Επιλέξτε παράδειγμα"><button data-mode="form" aria-pressed="true">Φόρμα</button><button data-mode="chat">Συνομιλία</button><button data-mode="move">Μεταφορά</button><button data-mode="call">Επανάκληση</button></div>
+<div id="stage" aria-live="polite"></div><noscript>Ενεργοποιήστε τη JavaScript για να δοκιμάσετε την εικονική φόρμα.</noscript>
+<p class="disclaimer">Εικονικό παράδειγμα. Δεν γίνεται κράτηση ή αποστολή email.</p>
+</div></div></section>
+<section id="how" class="wrap band"><p class="eyebrow">Η εμπειρία του ασθενούς</p><h2>Από τη διαθέσιμη ώρα στον κωδικό κράτησης</h2>
+<div class="steps">
+<article><b>Επιλογή ώρας</b><p>Ο ασθενής επιλέγει εβδομάδα και βλέπει μόνο ημέρες με διαθέσιμες ώρες. Μπορεί επίσης να γράψει στο chat και να αλλάξει γραμμή με Shift + Enter.</p></article>
+<article><b>Έλεγχος στοιχείων</b><p>Ο ασθενής βλέπει όνομα, τηλέφωνο, τύπο επίσκεψης και ώρα. Με τη «Διόρθωση στοιχείων» ανοίγει η συμπληρωμένη φόρμα για αλλαγές.</p></article>
+<article><b>Επιβεβαίωση</b><p>Με το πάτημα του κουμπιού η ώρα ελέγχεται ξανά. Μετά την καταχώριση εμφανίζεται κωδικός έξι χαρακτήρων, με γράμματα και αριθμούς.</p></article>
+</div>
+</section>
+<section class="office" id="features"><div class="wrap split band"><div>
+<p class="eyebrow">Η πλευρά του ιατρείου</p><h2>Μία ματιά στο email. Οι λεπτομέρειες στο ημερολόγιο.</h2>
+<p>Η γραμματεία ενημερώνεται για νέες κρατήσεις, μεταφορές και ακυρώσεις. Για τα στοιχεία του ραντεβού ανοίγει την καταχώριση στο συνδεδεμένο Google Calendar.</p>
+<p>Στη μεταφορά φαίνεται και η προηγούμενη ώρα. Αν ο ασθενής χάσει τον κωδικό του, απευθύνεται στη γραμματεία.</p>
+<p><strong>Αν το αίτημα μείνει στη μέση</strong><br>Με επιλογή επανάκλησης και στοιχεία επικοινωνίας, το ιατρείο μπορεί να λάβει όνομα και τηλέφωνο μετά από περίπου 15 λεπτά αδράνειας. Η γραμματεία αναλαμβάνει την κλήση.</p></div>
+<aside class="mail"><p class="kicker">Δείγμα email · Μεταφορά ραντεβού</p><h3>Αλλαγή ώρας επίσκεψης</h3><dl><div><dt>Ιατρείο</dt><dd>Δοκιμαστικό Ιατρείο</dd></div><div><dt>Παλιά ώρα</dt><dd>Δευτέρα, 10:00 - 10:30</dd></div><div><dt>Νέα ώρα</dt><dd>Τρίτη, 11:00 - 11:30</dd></div><div><dt>Κωδικός</dt><dd>DEMO42</dd></div></dl><p class="note">Στο email περιλαμβάνεται σύνδεσμος προς το ημερολόγιο του ιατρείου.</p></aside>
+</div></section>
+<section class="wrap split band" id="report">
+<div class="chart" role="img" aria-label="Εικονική αναφορά. Από 32 νέες καταχωρίσεις οι 11 έγιναν εκτός ωραρίου και οι 21 εντός."><p class="kicker">Ενδεικτικός μήνας · Εικονικά δεδομένα</p><div class="ring"><strong>32</strong>νέες κρατήσεις</div><div class="legend"><span>21 εντός ωραρίου</span><span>11 εκτός ωραρίου</span></div></div>
+<div><p class="eyebrow">Μηνιαία αναφορά</p><h2>Πόσες κρατήσεις έγιναν αφού έκλεισε το ιατρείο;</h2>
+<p>Κάθε μήνα βλέπετε πόσα ραντεβού καταχωρίστηκαν τον προηγούμενο μήνα και πόσα από αυτά κλείστηκαν εκτός ωραρίου.</p>
+<p>Η αναφορά διαχωρίζει ενεργά και ακυρωμένα ραντεβού, επιβεβαιώσεις ασθενών και καταγεγραμμένες προσελεύσεις. Αν η έκβαση δεν έχει δηλωθεί, παραμένει άγνωστη.</p></div>
+</section>
+<section class="pricing" id="pricing"><div class="wrap split band">
+<div><p class="eyebrow">Προτεινόμενη τιμολόγηση</p><h2>Μια συνδρομή για το ιατρείο σας</h2>
+<p>Ένας γιατρός και ένα ημερολόγιο. Περιλαμβάνονται η γραπτή εξυπηρέτηση, η φόρμα, οι αλλαγές ραντεβού, οι ειδοποιήσεις email, η μηνιαία αναφορά και η βασική υποστήριξη.</p>
+<p>Η αρχική εγκατάσταση καλύπτει ειδικότητα, στοιχεία επικοινωνίας, σύνδεση ημερολογίου, ημέρες λειτουργίας, ωράριο, διάρκεια και δοκιμαστικές κρατήσεις.</p>
+<a class="download" href="OffVoice-Clinics.pdf" download>Κατεβάστε την παρουσίαση PDF</a></div>
+<div class="pricebox">
+<div class="switch" role="group" aria-label="Περίοδος πληρωμής"><button id="monthly" aria-pressed="true">Μηνιαία</button><button id="annual" aria-pressed="false">Ετήσια</button></div>
+<div aria-live="polite"><p class="price"><strong id="total">99 €</strong><span id="period"> / μήνα</span></p><p id="discount">Μηνιαία πληρωμή για τη συμφωνημένη χρήση.</p></div>
+<p class="setup"><strong>199 €</strong> εφάπαξ εγκατάσταση και στα δύο πλάνα.</p>
+<p class="note">Τιμές πλέον ΦΠΑ. Τα όρια χρήσης και οι όροι υποστήριξης συμφωνούνται πριν από την ενεργοποίηση.</p>
+<a href="#contact" class="btn">Ρωτήστε για πιλοτική δοκιμή 14 ημερών</a></div></div></section>
+<section id="faq" class="wrap band"><p class="eyebrow">Συχνές ερωτήσεις</p><h2>Πριν από την πρώτη δοκιμή</h2>
+<details><summary>Τι γίνεται όταν κλείνει ραντεβού η γραμματεία;</summary><p>Ο πίνακας χρησιμοποιεί το ίδιο Google Calendar. Οι ώρες που η γραμματεία έχει σημειώσει ως κατειλημμένες εξαιρούνται στον επόμενο έλεγχο. Η εφαρμογή ελέγχει ξανά την ώρα πριν από την καταχώριση.</p></details>
+<details><summary>Πώς αλλάζει ή ακυρώνει ο ασθενής ένα ραντεβού;</summary><p>Γράφει στο chat τον πλήρη κωδικό έξι χαρακτήρων και το αίτημά του. Ελέγχει την πρόταση και πατά «Επιβεβαίωση». Η μεταφορά διατηρεί τον ίδιο κωδικό.</p></details>
+<details><summary>Χρειάζεται να επιλέξει επανάκληση;</summary><p>Η επιλογή είναι προαιρετική. Ο επισκέπτης μπορεί να την αποσύρει πριν σταλεί η ειδοποίηση. Μια επανεκκίνηση της εφαρμογής μπορεί να διακόψει ένα εκκρεμές αίτημα.</p></details>
+<details><summary>Δέχεται τηλεφωνήματα ή στέλνει SMS;</summary><p>Το OffVoice εξυπηρετεί γραπτώς μέσω chat και φόρμας. Φωνητικές κλήσεις, SMS, Viber και WhatsApp δεν περιλαμβάνονται στη σημερινή προσφορά.</p></details>
+<details><summary>Τι ισχύει για τα στοιχεία των ασθενών;</summary><p>Ο βοηθός διαχειρίζεται διοικητικά αιτήματα. Οι ιατρικές ερωτήσεις απευθύνονται στον γιατρό. Το ιστορικό του chat είναι προσωρινό και οι καταχωρίσεις Calendar και email διατηρούνται χωριστά. Πριν από την πραγματική χρήση, κάθε ιατρείο ορίζει πρόσβαση, ενημέρωση και χρόνους διατήρησης με τους συμβούλους του. <a href="clinic-privacy/index.html">Πρότυπο ενημέρωσης ασθενών</a>.</p></details>
+<details><summary>Μπορώ να δοκιμάσω την εφαρμογή;</summary><p>Το παράδειγμα αυτής της σελίδας είναι προσομοίωση. Η ξεχωριστή εφαρμογή παρουσίασης χρησιμοποιεί πραγματικό ημερολόγιο και στέλνει ειδοποιήσεις. Χρησιμοποιήστε αποκλειστικά εικονικά στοιχεία.</p><a class="download" href="https://offvoice.onrender.com/" target="_blank" rel="noopener noreferrer">Άνοιγμα εφαρμογής παρουσίασης</a></details>
+</section>
+<section id="contact"><div class="wrap band"><p class="eyebrow">Επικοινωνία</p><h2>Ας το δοκιμάσουμε με το δικό σας ωράριο.</h2><p>Ζητήστε επίδειξη ή συζητήστε τους όρους μιας πιλοτικής δοκιμής. Χρησιμοποιούμε μόνο εικονικά στοιχεία.</p>
+<div class="links"><a class="btn" href="mailto:aggeloszela@gmail.com?subject=OffVoice%20AI%20Demo">aggeloszela@gmail.com</a><a class="phone" href="tel:+306945983271">+30 694 598 3271</a></div></div></section>
+</main>
+<footer><div class="wrap bar"><span>© 2026 OffVoice AI</span><a href="privacy/index.html">Απόρρητο ιστοτόπου</a><a href="clinic-privacy/index.html">Ενημέρωση ασθενών · πρότυπο</a><a href="#top">Αρχή σελίδας</a></div></footer>
+</body></html>
