@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
+from datetime import date
 import hashlib
 from html import escape
 import logging
@@ -32,6 +33,11 @@ class ChatRequest(BaseModel):
     callback_allowed: bool = False
     confirm_id: UUID | None = None
     booking: CreateArgs | None = None
+
+
+class AvailabilityRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    day: date | None = None
 
 
 class ConsentRequest(BaseModel):
@@ -179,6 +185,15 @@ def create_app(settings=None, calendar=None, llm=None, mailer=None, sms=None, st
     @app.get('/health')
     async def health():
         return {'status': 'ok', 'mode': 'demo' if cfg.demo else 'configured', 'reminders_enabled': cfg.reminders_enabled}
+
+    @app.post('/availability')
+    async def availability(payload: AvailabilityRequest, request: Request):
+        if not limiter.allow(identity(request), 'availability', 30, 60):
+            raise HTTPException(429, 'Πολλά αιτήματα. Περιμένετε λίγο και δοκιμάστε ξανά.')
+        try:
+            return await asyncio.to_thread(calendar.booking_week, payload.day)
+        except Exception:
+            raise HTTPException(503, 'Δεν ήταν δυνατή η φόρτωση των διαθέσιμων ωρών.') from None
 
     @app.post('/chat')
     async def chat(payload: ChatRequest, request: Request, response: Response, background_tasks: BackgroundTasks):

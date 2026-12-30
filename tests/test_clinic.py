@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, time, timezone
 import json
 import os
 import re
@@ -20,6 +21,63 @@ from test_transfer import render_env
 
 FORM = {'patient_name': 'Synthetic Patient', 'patient_phone': '6900000000',
         'visit_type': 'Έλεγχος', 'start_iso': '2026-11-16T10:00'}
+
+
+def test_booking_week_lists_only_free_slots_in_clinic_time(env):
+    env.memory.page_size = 1
+    book(env)
+    env.memory.items['secret'] = {
+        'id': 'secret', 'summary': 'internal note', 'start': {'dateTime': '2026-11-16T09:10:00+02:00'},
+        'end': {'dateTime': '2026-11-16T09:35:00+02:00'}}
+    env.memory.items['closed'] = {
+        'id': 'closed', 'start': {'date': '2026-11-17'}, 'end': {'date': '2026-11-18'}}
+    response = env.client.post('/availability', json={})
+    assert response.status_code == 200
+    week = response.json()
+    assert week['first'] == '2026-11-12' and week['last'] == '2026-11-18'
+    assert week['previous'] is None and week['next'] == '2026-11-19'
+    assert list(week['days']) == ['2026-11-12', '2026-11-13', '2026-11-16', '2026-11-18']
+    assert week['days']['2026-11-12'][0] == '12:00'
+    assert week['days']['2026-11-16'][0] == '10:30'
+    assert week['days']['2026-11-16'][-1] == '16:30'
+    assert all(text not in response.text for text in ('secret', 'internal note', 'Synthetic', '6900000000'))
+    assert not env.mailer.sent and not env.llm.calls
+
+
+def test_booking_week_closed_dates_duration_and_last_page(env):
+    env.calendar.settings = replace(env.cfg, work_days=(0,), closed_dates=('2026-11-16',),
+                                    booking_horizon_days=12, open_time=time(9, 15),
+                                    close_time=time(11), appointment_minutes=45)
+    initial = env.client.post('/availability', json={}).json()
+    assert not initial['days']
+    week = env.client.post('/availability', json={'day': initial['next']}).json()
+    assert week['previous'] == initial['first'] and week['next'] is None
+    assert week['last'] == '2026-11-24'
+    assert week['days'] == {'2026-11-23': ['09:15', '10:00']}
+    assert env.client.post('/availability', json={'day': '2026-11-23'}).json() == week
+
+
+def test_booking_week_no_stale_times_or_unlisted_minutes(env, monkeypatch):
+    wrong = post(env, booking={**FORM, 'start_iso': '2026-11-16T10:07'}).json()
+    assert 'confirm_id' not in wrong and not env.memory.items
+    assert '10:00' in env.client.post('/availability', json={}).json()['days']['2026-11-16']
+    book(env)
+    assert '10:00' not in env.client.post('/availability', json={}).json()['days']['2026-11-16']
+    assert 'confirm_id' not in post(env, booking=FORM).json()
+    def offline(*args, **kwargs):
+        raise RuntimeError('private calendar failure')
+    monkeypatch.setattr(env.calendar, 'events', offline)
+    response = env.client.post('/availability', json={})
+    assert response.status_code == 503 and 'private' not in response.text
+
+
+def test_multiline_chat_preserves_line_breaks_and_form_has_no_minute_picker(env):
+    html = env.client.get('/').text
+    assert '<textarea id="message"' in html and 'datetime-local' not in html
+    assert 'id="slotDays"' in html and 'id="slotTimes"' in html
+    text = 'Πρώτη γραμμή\nΔεύτερη γραμμή'
+    post(env, text)
+    assert env.llm.calls[-1][-1]['content'] == text
 
 
 def test_chat_repairs_invented_button_and_preserves_pending_proposal(env):

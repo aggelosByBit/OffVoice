@@ -2,9 +2,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; padding: 18px; display: flex; justify-content: center; }
 [hidden] { display: none !important; }
-button, input { font: inherit; }
+button, input, textarea { font: inherit; }
 button { cursor: pointer; border: 0; padding: 11px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; }
-button:disabled, input:disabled { opacity: .6; cursor: wait; }
+button:disabled, input:disabled, textarea:disabled { opacity: .6; cursor: wait; }
 :focus-visible { outline: 3px solid #eaa637; outline-offset: 3px; }
 a { color: #005e68; }
 .chat-container { width: min(100%, 610px); height: min(860px, 100dvh - 36px); margin: auto;
@@ -31,13 +31,35 @@ summary { cursor: pointer; }
 .completed { background: #e3f6ed; color: #105941; border-left: 4px solid #00876b; }
 .booking-code { display: block; font: bold 24px/1.5 monospace; letter-spacing: 3px; user-select: all; }
 #openBooking { align-self: flex-start; margin: 0 12px 6px; background: transparent; color: #005e68; padding: 6px 9px; text-decoration: underline; }
-#bookingDialog { width: min(94vw, 430px); max-height: 92dvh; border: 0; border-radius: 18px; padding: 0; color: inherit; }
+#bookingDialog { width: min(94vw, 510px); max-height: 92dvh; border: 0; border-radius: 18px; padding: 0; color: inherit; }
 #bookingDialog::backdrop { background: #07375b99; }
 #bookingForm { display: grid; padding: 22px; gap: 12px; font-size: 14px; grid-template-columns: minmax(0, 1fr); }
 #bookingForm h2, #bookingForm p { margin: 0; }
-#bookingForm label { display: grid; gap: 4px; font-weight: 600; }
-#bookingForm input { width: 100%; font-size: 16px; font-weight: 400; }
-#bookingForm div { display: flex; justify-content: space-between; gap: 6px; }
+#bookingForm > label { display: grid; gap: 4px; font-weight: 600; }
+#bookingForm > label input { width: 100%; font-size: 16px; font-weight: 400; padding: 9px 12px; }
+.booking-actions, .week-nav, #slotHeader { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+#bookingTitle:focus { outline: none; }
+#bookingHint { font-size: 13px; }
+.slot-picker { padding: 10px 0 14px; border-block: 1px solid #dfeaec; font-variant-numeric: tabular-nums; }
+.week-nav { text-align: center; }
+.week-nav button { background: #edf4f6; color: #005e68; font-size: 24px; width: 40px; height: 40px; line-height: 1; padding: 0; }
+.week-nav button:disabled, #previewBooking:disabled { opacity: .45; cursor: default; }
+#slotStatus:not(:empty) { padding-top: 10px; }
+#retrySlots { margin-top: 8px; color: #005e68; }
+#slotDays { display: flex; flex-wrap: wrap; gap: 6px; }
+#slotDays:not(:empty) { margin-top: 10px; }
+#slotDays button { flex: 1 0 48px; padding: 7px 2px; font-size: 13px; }
+#slotDays span { display: block; font-size: 12px; font-weight: 400; }
+#slotHeader { margin: 14px 0 8px; font-size: 13px; flex-wrap: wrap; }
+#zone { color: #526979; }
+#slotTimes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+#slotTimes label { position: relative; }
+#slotTimes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#slotTimes span { display: block; text-align: center; font-weight: 600; padding: 10px 0; }
+#slotDays button, #slotTimes span { border: 1px solid #a1c8cc; background: white; color: #005e68; border-radius: 10px; }
+#slotDays button:hover, #slotTimes input:hover + span { background: #edf8f7; }
+#slotDays button[aria-pressed="true"], #slotTimes input:checked + span { color: white; background: #006f68; border-color: #006f68; }
+#slotTimes input:focus-visible + span { outline: 3px solid #eaa637; outline-offset: 1px; }
 #previewBooking { background: #006f68; color: white; }
 #closeBooking { background: #edf4f6; color: #123954; }
 #shortcuts, #decision { display: flex; flex-wrap: wrap; gap: 7px; padding: 8px 20px 15px; }
@@ -52,7 +74,9 @@ summary { cursor: pointer; }
 #status { font-size: 13px; margin: 6px 20px; color: #794303; }
 #retry { align-self: center; margin: 5px 0; }
 form { display: flex; gap: 9px; padding: 3px 20px 12px; }
-form input { flex: 1; min-width: 0; border-radius: 12px; border: 1px solid #adbeca; padding: 12px; }
+form input, #message { flex: 1; min-width: 0; border-radius: 12px; border: 1px solid #adbeca; padding: 12px; }
+#chatForm { align-items: flex-end; }
+#message { resize: none; max-height: 9em; overflow-y: auto; }
 footer { color: #526979; font-size: 12px; padding: 0 20px 16px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 650px) {
@@ -69,6 +93,9 @@ footer { color: #526979; font-size: 12px; padding: 0 20px 16px; }
   #shortcuts button { font-size: 12px; padding: 9px; }
   .callback small { font-size: 11px; }
   form button { padding: 10px; }
+  #bookingForm { padding: 15px; }
+  #slotDays button { min-width: 0; flex-basis: 44px; }
+  .week-nav { font-size: 13px; }
   footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); font-size: 11px; }
 }
 .notice-body{display:block;background:#F0F4F8;color:#333333}

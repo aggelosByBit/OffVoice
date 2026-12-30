@@ -202,37 +202,59 @@ class CalendarService:
             # A lookup never returns name, phone, visit reason or another patient's data to the LLM.
             return self._result(event, 'Βρέθηκε το ραντεβού.')
 
+    def _open_slots(self, first, last, period='all'):
+        """One paginated calendar query for the entire requested window."""
+        cfg = self.settings
+        begin = datetime.combine(first, cfg.open_time, cfg.tz)
+        finish = datetime.combine(last + timedelta(days=1), cfg.open_time, cfg.tz)
+        with self.service() as service:
+            events = self.events(service, timeMin=begin.isoformat(), timeMax=finish.isoformat())
+        busy = []
+        for event in events:
+            if event.get('status') == 'cancelled' or event.get('transparency') == 'transparent' or private(event).get('ov_state') == 'cancelled':
+                continue
+            a, b = event['start'], event['end']
+            busy.append((self.read_time(a.get('dateTime', a.get('date'))),
+                         self.read_time(b.get('dateTime', b.get('date')))))
+        for offset in range((last - first).days + 1):
+            day = first + timedelta(days=offset)
+            if day.weekday() not in cfg.work_days or day.isoformat() in cfg.closed_dates:
+                continue
+            cursor = datetime.combine(day, cfg.open_time, cfg.tz)
+            while cursor.date() == day and cursor.time() < cfg.close_time:
+                candidate = cursor
+                cursor += timedelta(minutes=cfg.appointment_minutes)
+                if (period == 'morning' and candidate.hour >= 13) or (period == 'afternoon' and candidate.hour < 13):
+                    continue
+                try:
+                    start, end = self.validate_slot(candidate.isoformat())
+                except BookingError:
+                    continue
+                if not any(a < end and b > start for a, b in busy):
+                    yield start
+
     def available(self, date_iso, period="all"):
         try:
             day = datetime.fromisoformat(date_iso).date()
         except ValueError:
             raise BookingError('INVALID_DATE', 'Χρειάζεται ημερομηνία στη μορφή YYYY-MM-DD.')
-        slots = []
-        cursor = datetime.combine(day, self.settings.open_time, self.settings.tz)
-        with self.service() as service:
-            events = self.events(service, timeMin=cursor.isoformat(), timeMax=datetime.combine(day + timedelta(days=1), self.settings.open_time, self.settings.tz).isoformat())
-            while cursor.date() == day and cursor.time() < self.settings.close_time:
-                candidate = cursor
-                cursor += timedelta(minutes=self.settings.appointment_minutes)
-                if (period == 'morning' and candidate.hour >= 13) or (period == 'afternoon' and candidate.hour < 13):
-                    continue
-                try:
-                    start, end = self.validate_slot(candidate.isoformat())
-                    busy = False
-                    for event in events:
-                        if event.get('status') == 'cancelled' or event.get('transparency') == 'transparent' or private(event).get('ov_state') == 'cancelled':
-                            continue
-                        start_info, end_info = event['start'], event['end']
-                        a = self.read_time(start_info.get('dateTime', start_info.get('date')))
-                        b = self.read_time(end_info.get('dateTime', end_info.get('date')))
-                        if a < end and b > start:
-                            busy = True
-                            break
-                    if not busy:
-                        slots.append(start.isoformat())
-                except BookingError:
-                    pass
+        slots = [slot.isoformat() for slot in self._open_slots(day, day, period)]
         return {'ok': True, 'available_starts': slots, 'date': day.isoformat()}
+
+    def booking_week(self, day=None):
+        today = self.now().date()
+        limit = today + timedelta(days=self.settings.booking_horizon_days)
+        anchor = day if day and today <= day <= limit else today
+        first = today + timedelta(weeks=(anchor - today).days // 7)
+        last = min(first + timedelta(days=6), limit)
+        days = {}
+        for slot in self._open_slots(first, last):
+            days.setdefault(slot.date().isoformat(), []).append(slot.strftime('%H:%M'))
+        return {
+            'first': first.isoformat(), 'last': last.isoformat(), 'days': days,
+            'previous': (first - timedelta(days=7)).isoformat() if first > today else None,
+            'next': (last + timedelta(days=1)).isoformat() if last < limit else None,
+        }
 
     def create(self, name, phone, visit_type, start_iso, operation_id):
         name, visit_type = name.strip(), visit_type.strip()

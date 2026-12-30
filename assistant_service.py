@@ -194,6 +194,10 @@ callback_allowed={str(callback_allowed).lower()}. Αν είναι true και ο
         name = 'create_calendar_event'
         operation = self.calendar.action_id(session.token, request_id, name, args)
         try:
+            start = self.calendar.parse_start(args['start_iso'])
+            opening = datetime.combine(start.date(), self.settings.open_time, self.settings.tz)
+            if (start - opening) % timedelta(minutes=self.settings.appointment_minutes):
+                raise BookingError('INVALID_SLOT', 'Επιλέξτε μία από τις διαθέσιμες ώρες της φόρμας.')
             proposal = await asyncio.to_thread(self._preview, session, name, args, operation, args['patient_phone'])
         except BookingError as error:
             return {'response': error.message, 'action_completed': False}

@@ -32,22 +32,32 @@
     <button id="openBooking" type="button" aria-haspopup="dialog" disabled>Κράτηση με φόρμα</button>
     <dialog id="bookingDialog" aria-labelledby="bookingTitle">
       <form id="bookingForm" autocomplete="off">
-        <h2 id="bookingTitle">Νέο ραντεβού</h2>
+        <h2 id="bookingTitle" tabindex="-1" autofocus>Νέο ραντεβού</h2>
         <p id="bookingHint"></p>
+        <section class="slot-picker" aria-label="Διαθεσιμότητα ιατρείου">
+          <div class="week-nav">
+            <button type="button" id="prevWeek" aria-label="Προηγούμενη εβδομάδα" disabled>‹</button>
+            <strong id="weekLabel" aria-live="polite"></strong>
+            <button type="button" id="nextWeek" aria-label="Επόμενη εβδομάδα" disabled>›</button>
+          </div>
+          <p id="slotStatus" role="status"></p>
+          <button type="button" id="retrySlots" hidden>Νέα προσπάθεια</button>
+          <div id="slotDays" role="group" aria-label="Διαθέσιμες ημέρες"></div>
+          <div id="slotHeader" hidden><strong id="slotHeading"></strong><small id="zone"></small></div>
+          <div id="slotTimes" role="radiogroup" aria-labelledby="slotHeading"></div>
+        </section>
         <label>Ονοματεπώνυμο<input name="patient_name" required minlength="2" maxlength="100"></label>
         <label>Τηλέφωνο<input type="tel" name="patient_phone" required minlength="8" maxlength="25"></label>
         <label>Τύπος επίσκεψης<input name="visit_type" placeholder="π.χ. Επανέλεγχος" required minlength="2" maxlength="100"></label>
-        <label>Ημερομηνία και ώρα ιατρείου<input type="datetime-local" name="start_iso" required></label>
-        <small id="zone"></small>
         <p>Θα ελέγξουμε την ώρα. Η κράτηση ολοκληρώνεται μόνο μετά την επιβεβαίωσή σας.</p>
-        <div><button type="button" id="closeBooking">Πίσω</button>
-        <button type="submit" id="previewBooking">Έλεγχος ώρας</button></div>
+        <div class="booking-actions"><button type="button" id="closeBooking">Πίσω</button>
+        <button type="submit" id="previewBooking" disabled>Έλεγχος ώρας</button></div>
       </form>
     </dialog>
     <div class="callback"><label><input id="callback" type="checkbox" disabled> Επιθυμώ επανάκληση από τη γραμματεία αν αφήσω το αίτημα ημιτελές.</label><small id="callbackInfo"></small></div>
     <p id="status" role="status"></p>
     <button id="retry" type="button" hidden>Επανάληψη του ίδιου αιτήματος</button>
-    <form id="chatForm"><label class="visually-hidden" for="message">Μήνυμα</label><input id="message" autocomplete="off" placeholder="Γράψτε το μήνυμά σας…" required maxlength="1500" disabled><button id="send" type="submit" disabled>Αποστολή</button></form>
+    <form id="chatForm"><label class="visually-hidden" for="message">Μήνυμα</label><textarea id="message" rows="1" autocomplete="off" enterkeyhint="enter" placeholder="Γράψτε το μήνυμά σας…" required maxlength="1500" disabled></textarea><button id="send" type="submit" disabled>Αποστολή</button></form>
     <footer>Για ιατρική συμβουλή επικοινωνήστε με γιατρό. Για επείγουσα βοήθεια: 112 / 166.</footer>
   </main>
 </body>

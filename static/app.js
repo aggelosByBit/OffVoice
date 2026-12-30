@@ -74,20 +74,126 @@ async function send(payload, display = true) {
   }
 }
 
+function sizeMessage() {
+  const field = $('message');
+  field.style.height = 'auto';
+  field.style.height = (field.scrollHeight + 2) + 'px';
+}
+
+$('message').addEventListener('input', sizeMessage);
+$('message').addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 ||
+      event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+      window.matchMedia('(pointer: coarse)').matches) return;
+  event.preventDefault();
+  if (!event.repeat && !busy) $('chatForm').requestSubmit();
+});
 $('chatForm').addEventListener('submit', event => {
   event.preventDefault();
   const message = $('message').value.trim();
   if (!message || busy) return;
   $('message').value = '';
+  sizeMessage();
   send({message, request_id: crypto.randomUUID(), callback_allowed: $('callback').checked});
 });
 $('retry').addEventListener('click', () => failedRequest && send(failedRequest, false));
-$('openBooking').addEventListener('click', () => $('bookingDialog').showModal());
+
+// Keep calendar days and times in the clinic's local time, regardless of the device zone.
+const rangeDate = new Intl.DateTimeFormat('el-GR', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
+const dayName = new Intl.DateTimeFormat('el-GR', {weekday: 'short', timeZone: 'UTC'});
+const calendarDate = day => new Date(day + 'T00:00:00Z');
+const shortDate = day => day.slice(8) + '/' + day.slice(5, 7);
+let weekRequest = 0;
+
+function showTimes(days, day, preferred = '') {
+  for (const button of $('slotDays').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.day === day));
+  }
+  $('slotTimes').replaceChildren();
+  $('slotHeader').hidden = false;
+  $('slotHeading').textContent = 'Διαθέσιμες ώρες · ' + shortDate(day);
+  $('previewBooking').disabled = true;
+  for (const time of days[day]) {
+    const label = document.createElement('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'start_iso';
+    radio.value = day + 'T' + time;
+    radio.required = true;
+    radio.checked = radio.value === preferred;
+    if (radio.checked) $('previewBooking').disabled = false;
+    const text = document.createElement('span');
+    text.textContent = time;
+    label.append(radio, text);
+    $('slotTimes').append(label);
+  }
+}
+
+async function loadWeek(day = null, preferred = '') {
+  const ticket = ++weekRequest;
+  $('prevWeek').disabled = $('nextWeek').disabled = $('previewBooking').disabled = true;
+  $('weekLabel').textContent = 'Διαθεσιμότητα';
+  $('slotHeader').hidden = $('retrySlots').hidden = true;
+  $('slotDays').replaceChildren();
+  $('slotTimes').replaceChildren();
+  $('slotStatus').textContent = 'Αναζήτηση διαθέσιμων ωρών…';
+  try {
+    const week = await api('/availability', {day});
+    if (ticket !== weekRequest) return;
+    $('weekLabel').textContent = rangeDate.formatRange(calendarDate(week.first), calendarDate(week.last));
+    $('prevWeek').disabled = !week.previous;
+    $('nextWeek').disabled = !week.next;
+    $('prevWeek').onclick = () => loadWeek(week.previous);
+    $('nextWeek').onclick = () => loadWeek(week.next);
+    const available = Object.keys(week.days);
+    if (!available.length) {
+      $('slotStatus').textContent = 'Δεν υπάρχουν διαθέσιμα ραντεβού σε αυτές τις ημερομηνίες.';
+      return;
+    }
+    for (const date of available) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.day = date;
+      const name = document.createElement('span');
+      name.textContent = dayName.format(calendarDate(date));
+      button.append(name, shortDate(date));
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-pressed') === 'true') return;
+        $('slotStatus').textContent = '';
+        showTimes(week.days, date);
+      });
+      $('slotDays').append(button);
+    }
+    const initial = available.includes(day) ? day : available[0];
+    showTimes(week.days, initial, preferred);
+    $('slotStatus').textContent = preferred && $('previewBooking').disabled
+      ? 'Η προηγούμενη ώρα δεν είναι διαθέσιμη. Επιλέξτε άλλη ώρα.' : '';
+  } catch (error) {
+    if (ticket !== weekRequest) return;
+    $('slotStatus').textContent = 'Δεν ήταν δυνατή η φόρτωση των διαθέσιμων ωρών.';
+    $('retrySlots').hidden = false;
+    $('retrySlots').onclick = () => loadWeek(day, preferred);
+  }
+}
+
+function openBooking(preferred = '') {
+  $('bookingDialog').showModal();
+  $('bookingDialog').scrollTop = 0;
+  loadWeek(preferred.slice(0, 10) || null, preferred);
+}
+
+$('slotTimes').addEventListener('change', () => {
+  $('previewBooking').disabled = false;
+  $('slotStatus').textContent = '';
+});
+$('bookingDialog').addEventListener('close', () => { weekRequest++; });
+$('openBooking').addEventListener('click', () => openBooking());
 $('closeBooking').addEventListener('click', () => $('bookingDialog').close());
 $('bookingForm').addEventListener('submit', event => {
   event.preventDefault();
   if (busy) return;
   const booking = Object.fromEntries(new FormData(event.currentTarget));
+  if (!booking.start_iso || $('previewBooking').disabled) return;
   $('bookingDialog').close();
   send({message: 'Έλεγχος νέου ραντεβού', booking, request_id: crypto.randomUUID(),
     callback_allowed: $('callback').checked});
@@ -103,11 +209,11 @@ $('confirm').addEventListener('click', () => {
 $('revise').addEventListener('click', () => {
   showDecision();
   if (bookingDraft) {
-    for (const key of ['patient_name', 'patient_phone', 'visit_type', 'start_iso']) {
+    for (const key of ['patient_name', 'patient_phone', 'visit_type']) {
       $('bookingForm').elements.namedItem(key).value = bookingDraft[key];
     }
+    openBooking(bookingDraft.start_iso);
     bookingDraft = null;
-    $('bookingDialog').showModal();
     return;
   }
   append('Γράψτε τι θέλετε να αλλάξετε. Δεν έγινε καταχώριση.', 'bot');
@@ -120,6 +226,7 @@ $('reset').addEventListener('click', async () => {
     await api('/reset', {});
     $('messages').replaceChildren();
     $('message').value = '';
+    sizeMessage();
     $('bookingForm').reset();
     bookingDraft = null;
     showDecision();
